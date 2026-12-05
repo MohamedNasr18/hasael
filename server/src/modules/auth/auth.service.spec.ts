@@ -1,4 +1,3 @@
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   BadRequestException,
@@ -37,8 +36,9 @@ describe('AuthService', () => {
       createSession: vi.fn(),
       validateSession: vi.fn(),
       validateSessionById: vi.fn(),
+      findSessionByRefreshTokenHash: vi.fn(),
+      rotateRefreshToken: vi.fn(),
       hashRefreshToken: vi.fn(),
-      updateRefreshToken: vi.fn(),
       revokeSession: vi.fn(),
       updateSessionRole: vi.fn(),
       revokeAllUserSessions: vi.fn(),
@@ -82,13 +82,12 @@ describe('AuthService', () => {
         email: 'test@example.com',
         fullName: 'Test User',
         password: 'Password123!',
+        confirmPassword: 'Password123!',
       } as never);
 
       expect(result).toBeDefined();
 
-      expect(passwordService.hashPassword).toHaveBeenCalledWith(
-        'Password123!',
-      );
+      expect(passwordService.hashPassword).toHaveBeenCalledWith('Password123!');
 
       expect(prisma.user.create).toHaveBeenCalled();
     });
@@ -103,6 +102,7 @@ describe('AuthService', () => {
           email: 'test@example.com',
           fullName: 'Test User',
           password: 'Password123!',
+          confirmPassword: 'Password123!',
         } as never),
       ).rejects.toThrow(ConflictException);
     });
@@ -115,6 +115,7 @@ describe('AuthService', () => {
           email: 'test@example.com',
           fullName: 'Test User',
           password: 'Password123!',
+          confirmPassword: 'Password123!',
           role: Role.ADMIN,
         } as never),
       ).rejects.toThrow(BadRequestException);
@@ -141,9 +142,7 @@ describe('AuthService', () => {
         'refresh-token',
       );
 
-      vi.mocked(tokenService.hashRefreshToken).mockReturnValue(
-        'refresh-hash',
-      );
+      vi.mocked(tokenService.hashRefreshToken).mockReturnValue('refresh-hash');
 
       vi.mocked(sessionService.createSession).mockResolvedValue({
         id: 'session-1',
@@ -201,18 +200,28 @@ describe('AuthService', () => {
         .mockReturnValueOnce('old-refresh-hash')
         .mockReturnValueOnce('new-refresh-hash');
 
-      vi.mocked(sessionService.validateSession).mockResolvedValue({
-        id: 'session-1',
-        userId: 'user-1',
-        activeRole: Role.FARM_OWNER,
-      } as never);
+      vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
+        {
+          id: 'token-1',
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          session: {
+            id: 'session-1',
+            userId: 'user-1',
+            activeRole: Role.FARM_OWNER,
+            revokedAt: null,
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        } as never,
+      );
 
       vi.mocked(tokenService.generateRefreshToken).mockResolvedValue(
         'new-refresh-token',
       );
 
-      vi.mocked(sessionService.updateRefreshToken).mockResolvedValue({
-        count: 1,
+      vi.mocked(sessionService.rotateRefreshToken).mockResolvedValue({
+        success: true,
+        reused: false,
       } as never);
 
       vi.mocked(tokenService.generateAccessToken).mockResolvedValue(
@@ -226,8 +235,7 @@ describe('AuthService', () => {
       expect(result.accessToken).toBe('new-access-token');
       expect(result.refreshToken).toBe('new-refresh-token');
 
-      expect(sessionService.updateRefreshToken).toHaveBeenCalledWith(
-        'session-1',
+      expect(sessionService.rotateRefreshToken).toHaveBeenCalledWith(
         'old-refresh-hash',
         'new-refresh-hash',
         expect.any(Date),
@@ -240,11 +248,11 @@ describe('AuthService', () => {
         sessionId: 'session-1',
       } as never);
 
-      vi.mocked(sessionService.hashRefreshToken).mockReturnValue(
-        'refresh-hash',
-      );
+      vi.mocked(tokenService.hashRefreshToken).mockReturnValue('refresh-hash');
 
-      vi.mocked(sessionService.validateSession).mockResolvedValue(null);
+      vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
+        null,
+      );
 
       await expect(
         authService.refresh({
@@ -263,18 +271,28 @@ describe('AuthService', () => {
         .mockReturnValueOnce('old-refresh-hash')
         .mockReturnValueOnce('new-refresh-hash');
 
-      vi.mocked(sessionService.validateSession).mockResolvedValue({
-        id: 'session-1',
-        userId: 'user-1',
-        activeRole: Role.FARM_OWNER,
-      } as never);
+      vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
+        {
+          id: 'token-1',
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          session: {
+            id: 'session-1',
+            userId: 'user-1',
+            activeRole: Role.FARM_OWNER,
+            revokedAt: null,
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        } as never,
+      );
 
       vi.mocked(tokenService.generateRefreshToken).mockResolvedValue(
         'new-refresh-token',
       );
 
-      vi.mocked(sessionService.updateRefreshToken).mockResolvedValue({
-        count: 0,
+      vi.mocked(sessionService.rotateRefreshToken).mockResolvedValue({
+        success: false,
+        reused: false,
       } as never);
 
       await expect(
@@ -287,13 +305,16 @@ describe('AuthService', () => {
 
   describe('logout', () => {
     it('should logout successfully', async () => {
-      vi.mocked(tokenService.hashRefreshToken).mockReturnValue(
-        'refresh-hash',
-      );
+      vi.mocked(tokenService.hashRefreshToken).mockReturnValue('refresh-hash');
 
       vi.mocked(sessionService.validateSession).mockResolvedValue({
-        id: 'session-1',
-        userId: 'user-1',
+        refreshToken: {
+          id: 'token-1',
+        },
+        session: {
+          id: 'session-1',
+          userId: 'user-1',
+        },
       } as never);
 
       vi.mocked(sessionService.revokeSession).mockResolvedValue({
@@ -307,23 +328,18 @@ describe('AuthService', () => {
 
       expect(result).toBeDefined();
 
-      expect(sessionService.revokeSession).toHaveBeenCalledWith(
-        'refresh-hash',
-      );
+      expect(sessionService.revokeSession).toHaveBeenCalledWith('session-1');
     });
 
     it('should reject an invalid session', async () => {
-      vi.mocked(tokenService.hashRefreshToken).mockReturnValue(
-        'refresh-hash',
-      );
+      vi.mocked(tokenService.hashRefreshToken).mockReturnValue('refresh-hash');
 
       vi.mocked(sessionService.validateSession).mockResolvedValue(null);
 
       await expect(
-        authService.logout(
-          { userId: 'user-1', sessionId: 'session-1' },
-          { refreshToken: 'refresh-token' } as never,
-        ),
+        authService.logout({ userId: 'user-1', sessionId: 'session-1' }, {
+          refreshToken: 'refresh-token',
+        } as never),
       ).rejects.toThrow(UnauthorizedException);
     });
   });
@@ -393,13 +409,10 @@ describe('AuthService', () => {
         count: 1,
       } as never);
 
-      const result = await authService.changePassword(
-        { userId: 'user-1' },
-        {
-          currentPassword: 'OldPassword123!',
-          newPassword: 'NewPassword123!',
-        } as never,
-      );
+      const result = await authService.changePassword({ userId: 'user-1' }, {
+        currentPassword: 'OldPassword123!',
+        newPassword: 'NewPassword123!',
+      } as never);
 
       expect(result).toBeDefined();
       expect(prisma.user.update).toHaveBeenCalled();
@@ -418,16 +431,11 @@ describe('AuthService', () => {
       vi.mocked(passwordService.comparePassword).mockResolvedValue(false);
 
       await expect(
-        authService.changePassword(
-          { userId: 'user-1' },
-          {
-            currentPassword: 'WrongPassword123!',
-            newPassword: 'NewPassword123!',
-          } as never,
-        ),
+        authService.changePassword({ userId: 'user-1' }, {
+          currentPassword: 'WrongPassword123!',
+          newPassword: 'NewPassword123!',
+        } as never),
       ).rejects.toThrow(BadRequestException);
     });
   });
-  
 });
-  

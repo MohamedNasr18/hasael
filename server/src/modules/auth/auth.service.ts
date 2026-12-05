@@ -133,21 +133,38 @@ export class AuthService {
       },
     };
   }
-  async refresh(body: RefreshTokenDto) {
-    const data = await this.tokenService.verifyRefreshToken(body.refreshToken);
-    const refreshToken = await this.sessionService.hashRefreshToken(
-      body.refreshToken,
-    );
-    const session = await this.sessionService.validateSession(refreshToken);
 
-    if (!session) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+  async refresh(body: RefreshTokenDto) {
+    let data;
+
+    try {
+      data = await this.tokenService.verifyRefreshToken(body.refreshToken);
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token');
     }
 
+    const oldRefreshTokenHash = this.sessionService.hashRefreshToken(
+      body.refreshToken,
+    );
+
+    // Find the old token and its session.
+    const oldToken =
+      await this.sessionService.findSessionByRefreshTokenHash(
+        oldRefreshTokenHash,
+      );
+
+    if (!oldToken) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const session = oldToken.session;
+
+    // Make sure the token belongs to the user and session in its JWT.
     if (session.userId !== data.sub || session.id !== data.sessionId) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
+    // Generate the replacement refresh token.
     const newRefreshToken = await this.tokenService.generateRefreshToken({
       sub: session.userId,
       sessionId: session.id,
@@ -156,45 +173,61 @@ export class AuthService {
     const newRefreshTokenHash =
       this.sessionService.hashRefreshToken(newRefreshToken);
 
-    const updatedSession = await this.sessionService.updateRefreshToken(
-      session.id,
-      refreshToken,
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    // Rotate the old token.
+    const result = await this.sessionService.rotateRefreshToken(
+      oldRefreshTokenHash,
       newRefreshTokenHash,
-      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      expiresAt,
     );
 
-    if (updatedSession.count === 0) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+    if (!result.success) {
+      throw new UnauthorizedException(
+        result.reused
+          ? 'Refresh token reuse detected. Session revoked.'
+          : 'Invalid or expired refresh token',
+      );
     }
 
+    // Generate a new access token.
     const accessToken = await this.tokenService.generateAccessToken({
       sub: session.userId,
       sessionId: session.id,
       activeRole: session.activeRole,
     });
+
     return {
       message: 'Token refreshed successfully',
       accessToken,
       refreshToken: newRefreshToken,
     };
   }
-  async logout(user: { userId: string; sessionId: string }, body: LogoutDto) {
-    const refreshTokenHash = this.tokenService.hashRefreshToken(
-      body.refreshToken,
-    );
-    const session = await this.sessionService.validateSession(refreshTokenHash);
-    if (
-      !session ||
-      session.userId !== user.userId ||
-      session.id !== user.sessionId
-    ) {
-      throw new UnauthorizedException('Invalid session');
-    }
-    await this.sessionService.revokeSession(refreshTokenHash);
-    return {
-      message: 'Logged Out Successfully',
-    };
+
+  
+async logout(user: { userId: string; sessionId: string }, body: LogoutDto) {
+  const refreshTokenHash = this.sessionService.hashRefreshToken(
+    body.refreshToken,
+  );
+
+  const result =
+    await this.sessionService.validateSession(refreshTokenHash);
+
+  if (
+    !result ||
+    result.session.userId !== user.userId ||
+    result.session.id !== user.sessionId
+  ) {
+    throw new UnauthorizedException('Invalid session');
   }
+
+  await this.sessionService.revokeSession(result.session.id);
+
+  return {
+    message: 'Logged Out Successfully',
+  };
+}
+
 
   async switchRole(
     user: {
