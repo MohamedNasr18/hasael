@@ -35,6 +35,9 @@ export class AuthService {
       throw new ConflictException('Email ALreadyExist');
     }
 
+    if (body.password !== body.confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
+    }
     const passwordHash = await this.passwordService.hashPassword(body.password);
 
     const selectedRole = body.role ?? Role.FARM_OWNER;

@@ -21,13 +21,19 @@ export class RegisterDto {
   email: string;
 
   @IsString()
+  @IsNotEmpty()
   @MinLength(8)
   password: string;
+
+  @IsString()
+  @IsNotEmpty()
+  confirmPassword: string;
 
   @IsOptional()
   @IsEnum(Role)
   role?: Role;
 
+  @IsOptional()
   @IsString()
   @IsPhoneNumber('EG', {
     message: 'Phone number must be a valid Egyptian phone number',
