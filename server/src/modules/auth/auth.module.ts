@@ -8,6 +8,9 @@ import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { SessionService } from './services/session.service.js';
+import { MailService } from './services/mail.service.js';
+import { PasswordResetService } from './services/password-reset.service.js';
+import { GoogleService } from './services/google.service.js';
 @Module({
   imports: [
     ConfigModule,
@@ -20,6 +23,9 @@ import { SessionService } from './services/session.service.js';
     JwtStrategy,
     AuthService,
     SessionService,
+    MailService,
+    PasswordResetService,
+    GoogleService,
   ],
   exports: [PasswordService, TokenService, PassportModule],
   controllers: [AuthController],

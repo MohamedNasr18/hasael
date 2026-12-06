@@ -23,7 +23,8 @@ model User {
   id              String     @id @default(uuid()) @db.Uuid
   fullName        String
   email           String     @unique
-  passwordHash    String
+  passwordHash    String?
+  googleId        String?    @unique
   phone           String?    @unique
   avatarUrl       String?
   status          UserStatus @default(ACTIVE)
@@ -31,6 +32,7 @@ model User {
   
   roles                  UserRole[]
   sessions               UserSession[]
+  passwordResetTokens    PasswordResetToken[]
   investorProfile        InvestorProfile?
   farmOwnerProfile       FarmOwnerProfile?
   serviceProviderProfile ServiceProviderProfile?
@@ -132,4 +134,19 @@ model RefreshToken {
   @@index([sessionId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
 }

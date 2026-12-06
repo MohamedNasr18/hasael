@@ -1,4 +1,3 @@
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SessionService } from './session.service.js';
 import { TokenService } from './token.service.js';
@@ -18,6 +17,7 @@ describe('SessionService', () => {
     refreshToken: {
       create: vi.fn(),
       findUnique: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
     },
   };
@@ -82,7 +82,8 @@ describe('SessionService', () => {
       activeRole: Role.FARM_OWNER,
       userAgent: null,
       ipAddress: null,
-      expiresAt: new Date('2027-01-01'),
+      sessionExpiresAt: new Date('2027-02-01'),
+      tokenExpiresAt: new Date('2027-01-08'),
     };
 
     tx.userSession.create.mockResolvedValue(validSession);
@@ -97,7 +98,7 @@ describe('SessionService', () => {
         activeRole: sessionData.activeRole,
         userAgent: sessionData.userAgent,
         ipAddress: sessionData.ipAddress,
-        expiresAt: sessionData.expiresAt,
+        expiresAt: sessionData.sessionExpiresAt,
       },
     });
 
@@ -105,11 +106,37 @@ describe('SessionService', () => {
       data: {
         sessionId: sessionData.id,
         tokenHash: sessionData.refreshTokenHash,
-        expiresAt: sessionData.expiresAt,
+        expiresAt: sessionData.tokenExpiresAt,
       },
     });
 
     expect(result).toEqual(validSession);
+  });
+
+  it('should never let a refresh token outlive its session', async () => {
+    const sessionData = {
+      id: 'session-id',
+      userId: 'user-id',
+      refreshTokenHash: 'refresh-hash',
+      activeRole: Role.FARM_OWNER,
+      userAgent: null,
+      ipAddress: null,
+      sessionExpiresAt: new Date('2027-01-01'),
+      tokenExpiresAt: new Date('2027-02-01'),
+    };
+
+    tx.userSession.create.mockResolvedValue(validSession);
+    tx.refreshToken.create.mockResolvedValue({});
+
+    await service.createSession(sessionData);
+
+    expect(tx.refreshToken.create).toHaveBeenCalledWith({
+      data: {
+        sessionId: sessionData.id,
+        tokenHash: sessionData.refreshTokenHash,
+        expiresAt: sessionData.sessionExpiresAt,
+      },
+    });
   });
 
   it('should revoke a session', async () => {
@@ -133,8 +160,7 @@ describe('SessionService', () => {
   it('should find a refresh token by its hash', async () => {
     prisma.refreshToken.findUnique.mockResolvedValue(validRefreshToken);
 
-    const result =
-      await service.findSessionByRefreshTokenHash('refresh-hash');
+    const result = await service.findSessionByRefreshTokenHash('refresh-hash');
 
     expect(prisma.refreshToken.findUnique).toHaveBeenCalledWith({
       where: {
@@ -222,9 +248,7 @@ describe('SessionService', () => {
 
     const result = service.hashRefreshToken('refresh-token');
 
-    expect(tokenService.hashRefreshToken).toHaveBeenCalledWith(
-      'refresh-token',
-    );
+    expect(tokenService.hashRefreshToken).toHaveBeenCalledWith('refresh-token');
 
     expect(result).toBe('hashed-token');
   });
@@ -273,10 +297,7 @@ describe('SessionService', () => {
   it('should validate session by id', async () => {
     prisma.userSession.findUnique.mockResolvedValue(validSession);
 
-    const result = await service.validateSessionById(
-      'session-id',
-      'user-id',
-    );
+    const result = await service.validateSessionById('session-id', 'user-id');
 
     expect(result).toEqual(validSession);
   });
@@ -284,10 +305,7 @@ describe('SessionService', () => {
   it('should return null if session does not exist', async () => {
     prisma.userSession.findUnique.mockResolvedValue(null);
 
-    const result = await service.validateSessionById(
-      'session-id',
-      'user-id',
-    );
+    const result = await service.validateSessionById('session-id', 'user-id');
 
     expect(result).toBeNull();
   });
@@ -298,10 +316,7 @@ describe('SessionService', () => {
       userId: 'another-user',
     });
 
-    const result = await service.validateSessionById(
-      'session-id',
-      'user-id',
-    );
+    const result = await service.validateSessionById('session-id', 'user-id');
 
     expect(result).toBeNull();
   });
@@ -312,10 +327,7 @@ describe('SessionService', () => {
       revokedAt: new Date(),
     });
 
-    const result = await service.validateSessionById(
-      'session-id',
-      'user-id',
-    );
+    const result = await service.validateSessionById('session-id', 'user-id');
 
     expect(result).toBeNull();
   });
@@ -326,10 +338,7 @@ describe('SessionService', () => {
       expiresAt: new Date(Date.now() - 60_000),
     });
 
-    const result = await service.validateSessionById(
-      'session-id',
-      'user-id',
-    );
+    const result = await service.validateSessionById('session-id', 'user-id');
 
     expect(result).toBeNull();
   });
@@ -370,17 +379,20 @@ describe('SessionService', () => {
       },
       data: {
         usedAt: expect.any(Date),
-        replacedById: expect.any(String),
       },
     });
 
     expect(tx.refreshToken.create).toHaveBeenCalledWith({
       data: {
-        id: expect.any(String),
         sessionId: 'session-id',
         tokenHash: 'new-refresh-hash',
-        expiresAt: new Date('2027-01-01'),
+        expiresAt: validSession.expiresAt,
       },
+    });
+
+    expect(tx.refreshToken.update).toHaveBeenCalledWith({
+      where: { id: 'token-id' },
+      data: { replacedById: 'new-token-id' },
     });
 
     expect(result.success).toBe(true);

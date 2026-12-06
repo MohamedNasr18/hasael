@@ -10,6 +10,7 @@ import {
   IsUrl,
 } from 'class-validator';
 
+import { Transform } from 'class-transformer';
 import { Role } from '../../../generated/prisma/enums.js';
 
 export class RegisterDto {
@@ -17,6 +18,9 @@ export class RegisterDto {
   @IsNotEmpty()
   fullName: string;
 
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   email: string;
 
@@ -34,10 +38,8 @@ export class RegisterDto {
   role?: Role;
 
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @IsPhoneNumber('EG', {
-    message: 'Phone number must be a valid Egyptian phone number',
-  })
   phone: string;
 
   @IsString()

@@ -9,67 +9,72 @@ import { PasswordService } from './services/password.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { TokenService } from './services/token.service.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
-import { LogoutDto } from './dto/logout.dto.js';
 import { SwitchRoleDto } from './dto/switch-role.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { GoogleSignupDto } from './dto/google-signup.dto.js';
 import { SessionService } from './services/session.service.js';
+import { GoogleService } from './services/google.service.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Role } from '../../generated/prisma/enums.js';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '../../generated/prisma/client.js';
+
 @Injectable()
 export class AuthService {
   constructor(
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
     private readonly sessionService: SessionService,
+    private readonly googleService: GoogleService,
     private readonly prisma: PrismaService,
   ) {}
   async register(body: RegisterDto) {
-    const existEmail = await this.prisma.user.findUnique({
-      where: {
-        email: body.email,
-      },
-    });
-
-    if (existEmail) {
-      throw new ConflictException('Email ALreadyExist');
-    }
-
     if (body.password !== body.confirmPassword) {
       throw new BadRequestException('Passwords do not match');
     }
-    const passwordHash = await this.passwordService.hashPassword(body.password);
 
     const selectedRole = body.role ?? Role.FARM_OWNER;
     if (selectedRole === Role.ADMIN) {
       throw new BadRequestException('You cannot register with ADMIN role');
     }
-    const newUser = await this.prisma.user.create({
-      data: {
-        fullName: body.fullName,
-        email: body.email,
-        passwordHash,
-        phone: body.phone,
-        avatarUrl: body.avatarUrl,
-        roles: {
-          create: {
-            role: selectedRole,
-          },
+
+    const passwordHash = await this.passwordService.hashPassword(body.password);
+
+    try {
+      const newUser = await this.prisma.user.create({
+        data: {
+          fullName: body.fullName,
+          email: body.email,
+          passwordHash,
+          phone: body.phone,
+          avatarUrl: body.avatarUrl,
+          roles: { create: { role: selectedRole } },
         },
-      },
-      include: {
-        roles: true,
-      },
-    });
-    return {
-      message: 'User registered successfully',
-      user: {
-        id: newUser.id,
-        fullName: newUser.fullName,
-        email: newUser.email,
-        roles: newUser.roles,
-      },
-    };
+        include: { roles: true },
+      });
+
+      return {
+        message: 'User registered successfully',
+        user: {
+          id: newUser.id,
+          fullName: newUser.fullName,
+          email: newUser.email,
+          roles: newUser.roles,
+        },
+      };
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        const target = JSON.stringify(e.meta ?? {}) + e.message;
+        if (target.includes('phone')) {
+          throw new ConflictException('Phone already exists');
+        }
+        throw new ConflictException('Email already exists');
+      }
+      throw e;
+    }
   }
   async login(body: LoginDto) {
     const user = await this.prisma.user.findUnique({
@@ -81,7 +86,7 @@ export class AuthService {
       },
     });
 
-    if (!user) {
+    if (!user || !user.passwordHash) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -94,44 +99,85 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const activeRole = user.roles[0]?.role ?? null;
-    const sessionId = randomUUID();
+    return this.createAuthResult(
+      user,
+      user.roles[0]?.role ?? null,
+      'Login successful',
+    );
+  }
 
-    const accessToken = await this.tokenService.generateAccessToken({
-      sub: user.id,
-      sessionId,
-      activeRole,
+  async googleLogin(body: GoogleSignupDto) {
+    const profile = await this.googleService.verifyIdToken(body.idToken);
+
+    const selectedRole = body.role ?? Role.FARM_OWNER;
+    if (selectedRole === Role.ADMIN) {
+      throw new BadRequestException('You cannot register with ADMIN role');
+    }
+
+    let user = await this.prisma.user.findUnique({
+      where: { googleId: profile.sub },
+      include: { roles: true },
     });
 
-    const refreshToken = await this.tokenService.generateRefreshToken({
-      sub: user.id,
-      sessionId,
-    });
+    if (!user) {
+      const existing = await this.prisma.user.findUnique({
+        where: { email: profile.email },
+        include: { roles: true },
+      });
 
-    const refreshTokenHash =
-      await this.tokenService.hashRefreshToken(refreshToken);
+      if (existing) {
+        if (existing.googleId && existing.googleId !== profile.sub) {
+          throw new ConflictException(
+            'This email is already linked to another Google account',
+          );
+        }
 
-    await this.sessionService.createSession({
-      id: sessionId,
-      userId: user.id,
-      refreshTokenHash,
-      activeRole,
-      userAgent: null,
-      ipAddress: null,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    });
-    return {
-      message: 'Login successful',
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        roles: user.roles,
-        activeRole,
-      },
-    };
+        user = await this.prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            googleId: profile.sub,
+            emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
+            avatarUrl: existing.avatarUrl ?? profile.picture,
+          },
+          include: { roles: true },
+        });
+      } else {
+        try {
+          user = await this.prisma.user.create({
+            data: {
+              fullName: profile.name,
+              email: profile.email,
+              googleId: profile.sub,
+              avatarUrl: profile.picture,
+              emailVerifiedAt: new Date(),
+              roles: { create: { role: selectedRole } },
+            },
+            include: { roles: true },
+          });
+        } catch (error) {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002'
+          ) {
+            // A concurrent request may have created or linked the account.
+            user = await this.prisma.user.findUnique({
+              where: { googleId: profile.sub },
+              include: { roles: true },
+            });
+          }
+
+          if (!user) {
+            throw new ConflictException('Could not complete Google sign-in');
+          }
+        }
+      }
+    }
+
+    return this.createAuthResult(
+      user,
+      user.roles[0]?.role ?? null,
+      'Google login successful',
+    );
   }
 
   async refresh(body: RefreshTokenDto) {
@@ -204,31 +250,20 @@ export class AuthService {
     };
   }
 
-  
-async logout(user: { userId: string; sessionId: string }, body: LogoutDto) {
-  const refreshTokenHash = this.sessionService.hashRefreshToken(
-    body.refreshToken,
-  );
+  async logout(refreshToken: string) {
+  const refreshTokenHash = this.sessionService.hashRefreshToken(refreshToken);
 
-  const result =
-    await this.sessionService.validateSession(refreshTokenHash);
+  const token =
+    await this.sessionService.findSessionByRefreshTokenHash(refreshTokenHash);
 
-  if (
-    !result ||
-    result.session.userId !== user.userId ||
-    result.session.id !== user.sessionId
-  ) {
-    throw new UnauthorizedException('Invalid session');
+  if (!token) {
+    return { message: 'Logged Out Successfully' };
   }
 
-  await this.sessionService.revokeSession(result.session.id);
+  await this.sessionService.revokeSession(token.sessionId);
 
-  return {
-    message: 'Logged Out Successfully',
-  };
+  return { message: 'Logged Out Successfully' };
 }
-
-
   async switchRole(
     user: {
       userId: string;
@@ -278,6 +313,12 @@ async logout(user: { userId: string; sessionId: string }, body: LogoutDto) {
       throw new UnauthorizedException('User Not Found');
     }
 
+    if (!userData.passwordHash) {
+      throw new BadRequestException(
+        'This account uses Google sign-in. Use forgot password to set a password.',
+      );
+    }
+
     const isPasswordValid = await this.passwordService.comparePassword(
       body.currentPassword,
       userData.passwordHash,
@@ -303,6 +344,57 @@ async logout(user: { userId: string; sessionId: string }, body: LogoutDto) {
     await this.sessionService.revokeAllUserSessions(user.userId);
     return {
       message: 'Password Changed successfully',
+    };
+  }
+
+  private async createAuthResult(
+    user: {
+      id: string;
+      fullName: string;
+      email: string;
+      roles: { role: Role }[];
+    },
+    activeRole: Role | null,
+    message: string,
+  ) {
+    const sessionId = randomUUID();
+
+    const accessToken = await this.tokenService.generateAccessToken({
+      sub: user.id,
+      sessionId,
+      activeRole,
+    });
+
+    const refreshToken = await this.tokenService.generateRefreshToken({
+      sub: user.id,
+      sessionId,
+    });
+
+    const refreshTokenHash =
+      await this.tokenService.hashRefreshToken(refreshToken);
+
+    await this.sessionService.createSession({
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash,
+      activeRole,
+      userAgent: null,
+      ipAddress: null,
+      sessionExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      tokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+
+    return {
+      message,
+      accessToken,
+      refreshToken,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        roles: user.roles,
+        activeRole,
+      },
     };
   }
 }

@@ -45,6 +45,7 @@ describe('TokenService', () => {
         sub: 'user-1',
         sessionId: 'session-1',
         activeRole: 'FARM_OWNER',
+        jti: expect.any(String),
       },
       {
         secret: 'test-access-secret',
@@ -66,6 +67,7 @@ describe('TokenService', () => {
       {
         sub: 'user-1',
         sessionId: 'session-1',
+        jti: expect.any(String),
       },
       {
         secret: 'test-refresh-secret',
