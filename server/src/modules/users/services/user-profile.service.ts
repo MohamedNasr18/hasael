@@ -24,14 +24,25 @@ export class UserProfileService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async getById(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: SAFE_USER_SELECT,
-    });
-    if (!user) throw new NotFoundException('User not found');
-    return user;
-  }
+ async getById(userId: string) {
+  const user = await this.prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      ...SAFE_USER_SELECT,
+      roles: {
+        select: {
+          userId: true,
+          role: true,
+          assignedAt: true,
+        },
+      },
+    },
+  });
+
+  if (!user) throw new NotFoundException('User not found');
+
+  return user;
+}
 
   async update(userId: string, dto: UpdateUserDto) {
   const data: { fullName?: string } = {};

@@ -2,9 +2,14 @@
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UsersService } from './users.service.js';
+import type { Role } from '../../generated/prisma/enums.js';
 
 interface AuthenticatedRequest {
-  user: { userId: string };
+  user: {
+    userId: string;
+    sessionId: string;
+    activeRole: Role | null;
+  };
 }
 
 @Controller('users')
@@ -12,11 +17,12 @@ interface AuthenticatedRequest {
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  // The user id always comes from the verified JWT (never from the URL or body),
-  // so a user can only read and update their own account.
   @Get('me')
   getMe(@Req() req: AuthenticatedRequest) {
-    return this.usersService.getMe(req.user.userId);
+    return this.usersService.getMe(
+      req.user.userId,
+      req.user.activeRole,
+    );
   }
 
   @Patch('me')
