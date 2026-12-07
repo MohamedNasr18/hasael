@@ -8,6 +8,7 @@ import { AppService } from './app.service.js';
 import { DatabaseModule } from './database/database.module.js';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { UserModule } from './modules/users/users.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -35,6 +36,7 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
       ],
     }),
     AuthModule,
+    UserModule
   ],
   controllers: [AppController],
   providers: [
@@ -45,4 +47,4 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
     },
   ],
 })
-export class AppModule {}
+export class AppModule { }
