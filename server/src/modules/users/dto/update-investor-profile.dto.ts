@@ -1,28 +1,33 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
   IsString,
   MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { AgriculturalInterest, InvestmentExperience } from '../../../generated/prisma/enums.js';
+import { trim, trimArray, UpdateProfileDto } from './update-profile.dto.js';
 
-const trim = ({ value }: { value: unknown }) =>
-  typeof value === 'string' ? value.trim() : value;
-
-// All fields are optional for PATCH. When a field is provided it must be a
-// non-empty string; `null` is rejected so clients use omission instead.
-export class UpdateInvestorProfileDto {
+// Partial updates for the investor profile. Fields about the person only.
+export class UpdateInvestorProfileDto extends UpdateProfileDto {
   @ValidateIf((_obj, value) => value !== undefined)
-  @Transform(trim)
-  @IsString()
-  @MinLength(1)
-  @MaxLength(200)
-  investmentExperience?: string;
+  @IsEnum(InvestmentExperience)
+  investmentExperience?: InvestmentExperience;
+
+  @ValidateIf((_obj, value) => value !== undefined)
+  @Transform(trimArray)
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsEnum(AgriculturalInterest, { each: true })
+  agriculturalInterests?: AgriculturalInterest[];
 
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MinLength(1)
   @MaxLength(1000)
-  bio?: string;
+  investmentGoals?: string;
 }

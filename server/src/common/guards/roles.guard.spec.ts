@@ -2,13 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '../../generated/prisma/enums.js';
+import { UserRolesService } from '../../modules/users/services/user-roles.service.js';
 import { ROLES_KEY } from '../decorators/roles.decorator.js';
 import { RolesGuard } from './roles.guard.js';
 
 const handler = () => undefined;
 const controller = class {};
 
-function createContext(user?: { activeRole?: Role | null }) {
+function createContext(user?: {
+  userId?: string;
+  activeRole?: Role | null;
+}) {
   return {
     getHandler: () => handler,
     getClass: () => controller,
@@ -18,26 +22,34 @@ function createContext(user?: { activeRole?: Role | null }) {
   } as never;
 }
 
-function setup(requiredRoles?: Role[]) {
+function setup(requiredRoles: Role[] | undefined, hasRole = false) {
   const reflector = {
     getAllAndOverride: vi.fn().mockReturnValue(requiredRoles),
   };
-  const guard = new RolesGuard(reflector as unknown as Reflector);
+  const userRoles = {
+    hasAnyRole: vi.fn().mockResolvedValue(hasRole),
+  };
+  const guard = new RolesGuard(
+    reflector as unknown as Reflector,
+    userRoles as unknown as UserRolesService,
+  );
 
-  return { guard, reflector };
+  return { guard, reflector, userRoles };
 }
 
 describe('RolesGuard', () => {
-  it('allows routes that declare no role metadata', () => {
+  it('allows routes that declare no role metadata', async () => {
     const { guard } = setup(undefined);
 
-    expect(guard.canActivate(createContext({ activeRole: null }))).toBe(true);
+    await expect(
+      guard.canActivate(createContext({ userId: 'user-1' })),
+    ).resolves.toBe(true);
   });
 
-  it('reads metadata from the handler and the controller', () => {
-    const { guard, reflector } = setup([Role.INVESTOR]);
+  it('reads metadata from the handler and the controller', async () => {
+    const { guard, reflector } = setup([Role.INVESTOR], true);
 
-    guard.canActivate(createContext({ activeRole: Role.INVESTOR }));
+    await guard.canActivate(createContext({ userId: 'user-1' }));
 
     expect(reflector.getAllAndOverride).toHaveBeenCalledWith(ROLES_KEY, [
       handler,
@@ -45,43 +57,41 @@ describe('RolesGuard', () => {
     ]);
   });
 
-  it('allows when the session active role matches', () => {
-    const { guard } = setup([Role.INVESTOR]);
+  it('allows when the role is assigned to the user', async () => {
+    const { guard, userRoles } = setup([Role.INVESTOR], true);
 
-    expect(guard.canActivate(createContext({ activeRole: Role.INVESTOR }))).toBe(
-      true,
-    );
+    await expect(
+      guard.canActivate(createContext({ userId: 'user-1' })),
+    ).resolves.toBe(true);
+    expect(userRoles.hasAnyRole).toHaveBeenCalledWith('user-1', [
+      Role.INVESTOR,
+    ]);
   });
 
-  it('allows when the active role matches one of several required roles', () => {
-    const { guard } = setup([Role.INVESTOR, Role.FARM_OWNER]);
+  it('ignores the session active role', async () => {
+    const { guard } = setup([Role.INVESTOR], false);
 
-    expect(guard.canActivate(createContext({ activeRole: Role.FARM_OWNER }))).toBe(
-      true,
-    );
+    await expect(
+      guard.canActivate(
+        createContext({ userId: 'user-1', activeRole: Role.INVESTOR }),
+      ),
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('rejects when the active role differs', () => {
-    const { guard } = setup([Role.INVESTOR]);
+  it('rejects when the role is not assigned', async () => {
+    const { guard } = setup([Role.INVESTOR], false);
 
-    expect(() =>
-      guard.canActivate(createContext({ activeRole: Role.FARM_OWNER })),
-    ).toThrow(ForbiddenException);
+    await expect(
+      guard.canActivate(createContext({ userId: 'user-1' })),
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('rejects when there is no active role', () => {
-    const { guard } = setup([Role.INVESTOR]);
+  it('rejects when the authenticated user is missing', async () => {
+    const { guard, userRoles } = setup([Role.SERVICE_PROVIDER], true);
 
-    expect(() =>
-      guard.canActivate(createContext({ activeRole: null })),
-    ).toThrow(ForbiddenException);
-  });
-
-  it('rejects when the authenticated user is missing', () => {
-    const { guard } = setup([Role.SERVICE_PROVIDER]);
-
-    expect(() => guard.canActivate(createContext(undefined))).toThrow(
+    await expect(guard.canActivate(createContext(undefined))).rejects.toThrow(
       ForbiddenException,
     );
+    expect(userRoles.hasAnyRole).not.toHaveBeenCalled();
   });
 });

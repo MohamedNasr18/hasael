@@ -33,9 +33,8 @@ export class RegisterDto {
   @IsNotEmpty()
   confirmPassword: string;
 
-  @IsOptional()
   @IsEnum(Role)
-  role?: Role;
+  role: Role;
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))

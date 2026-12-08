@@ -59,8 +59,18 @@ export class AuthController {
     },
   })
   @Post('register')
-  register(@Body() registerDto: RegisterDto) {
-    return this.authService.register(registerDto);
+  async register(
+    @Body() registerDto: RegisterDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authService.register(registerDto);
+
+    this.setAuthCookies(response, result);
+
+    return {
+      message: result.message,
+      user: result.user,
+    };
   }
 
   @Throttle({

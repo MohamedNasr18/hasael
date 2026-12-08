@@ -2,7 +2,10 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
@@ -17,14 +20,6 @@ import { FarmOwnerProfileService } from './profiles/farm-owner-profile.service.j
 import { InvestorProfileService } from './profiles/investor-profile.service.js';
 import { ServiceProviderProfileService } from './profiles/service-provider-profile.service.js';
 
-/**
- * Role-specific profile endpoints.
- *
- * `JwtAuthGuard` resolves the user from the access token and `RolesGuard`
- * enforces that the session is currently acting as the required role. The
- * user id always comes from the verified JWT, so users can only read/update
- * their own profiles.
- */
 @Controller('users/me/profiles')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ProfilesController {
@@ -49,6 +44,19 @@ export class ProfilesController {
     return this.investorProfile.update(userId, dto);
   }
 
+  @Get('investor/completion')
+  @Roles(Role.INVESTOR)
+  getInvestorCompletion(@CurrentUser('userId') userId: string) {
+    return this.investorProfile.getCompletion(userId);
+  }
+
+  @Post('investor/complete')
+  @Roles(Role.INVESTOR)
+  @HttpCode(HttpStatus.OK)
+  completeInvestorProfile(@CurrentUser('userId') userId: string) {
+    return this.investorProfile.complete(userId);
+  }
+
   @Get('farm-owner')
   @Roles(Role.FARM_OWNER)
   getFarmOwnerProfile(@CurrentUser('userId') userId: string) {
@@ -64,6 +72,19 @@ export class ProfilesController {
     return this.farmOwnerProfile.update(userId, dto);
   }
 
+  @Get('farm-owner/completion')
+  @Roles(Role.FARM_OWNER)
+  getFarmOwnerCompletion(@CurrentUser('userId') userId: string) {
+    return this.farmOwnerProfile.getCompletion(userId);
+  }
+
+  @Post('farm-owner/complete')
+  @Roles(Role.FARM_OWNER)
+  @HttpCode(HttpStatus.OK)
+  completeFarmOwnerProfile(@CurrentUser('userId') userId: string) {
+    return this.farmOwnerProfile.complete(userId);
+  }
+
   @Get('service-provider')
   @Roles(Role.SERVICE_PROVIDER)
   getServiceProviderProfile(@CurrentUser('userId') userId: string) {
@@ -77,5 +98,18 @@ export class ProfilesController {
     @Body() dto: UpdateServiceProviderProfileDto,
   ) {
     return this.serviceProviderProfile.update(userId, dto);
+  }
+
+  @Get('service-provider/completion')
+  @Roles(Role.SERVICE_PROVIDER)
+  getServiceProviderCompletion(@CurrentUser('userId') userId: string) {
+    return this.serviceProviderProfile.getCompletion(userId);
+  }
+
+  @Post('service-provider/complete')
+  @Roles(Role.SERVICE_PROVIDER)
+  @HttpCode(HttpStatus.OK)
+  completeServiceProviderProfile(@CurrentUser('userId') userId: string) {
+    return this.serviceProviderProfile.complete(userId);
   }
 }

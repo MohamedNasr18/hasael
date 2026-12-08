@@ -19,6 +19,51 @@ enum UserStatus {
   SUSPENDED
 }
 
+enum InvestmentExperience {
+  BEGINNER
+  INTERMEDIATE
+  EXPERIENCED
+}
+
+enum AgriculturalInterest {
+  CROPS
+  LIVESTOCK
+  HORTICULTURE
+  GREENHOUSES
+  IRRIGATION
+  AGRI_TECH
+  SUSTAINABILITY
+  EXPORT
+  OTHER
+}
+
+enum AgriculturalExpertise {
+  CROP_FARMING
+  LIVESTOCK_FARMING
+  HORTICULTURE
+  AQUACULTURE
+  AGRIBUSINESS
+  FARM_MANAGEMENT
+  IRRIGATION
+  SOIL_SCIENCE
+  PEST_CONTROL
+  MACHINERY
+  OTHER
+}
+
+enum ServiceExpertise {
+  IRRIGATION
+  SOIL_TESTING
+  CROP_CONSULTING
+  VETERINARY
+  EQUIPMENT_MAINTENANCE
+  LOGISTICS
+  FINANCE
+  MARKETING
+  TECHNOLOGY
+  OTHER
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   fullName        String
@@ -59,8 +104,13 @@ model InvestorProfile {
   id     String @id @default(uuid()) @db.Uuid
   userId String @unique @db.Uuid
 
-  investmentExperience String?
-  bio                  String?
+  bio                   String?
+  country               String?
+  city                  String?
+  investmentExperience  InvestmentExperience?
+  agriculturalInterests AgriculturalInterest[] @default([])
+  investmentGoals       String?
+  isCompleted           Boolean                @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -74,8 +124,13 @@ model FarmOwnerProfile {
   id     String @id @default(uuid()) @db.Uuid
   userId String @unique @db.Uuid
 
-  agriculturalExperience String?
   bio                    String?
+  country                String?
+  city                   String?
+  yearsOfExperience      Int?
+  agriculturalExpertise  AgriculturalExpertise[] @default([])
+  professionalBackground String?
+  isCompleted            Boolean                 @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -89,8 +144,14 @@ model ServiceProviderProfile {
   id     String @id @default(uuid()) @db.Uuid
   userId String @unique @db.Uuid
 
-  businessName String?
-  description  String?
+  bio                    String?
+  country                String?
+  city                   String?
+  yearsOfExperience      Int?
+  areasOfExpertise       ServiceExpertise[] @default([])
+  professionalBackground String?
+  businessName           String?
+  isCompleted            Boolean            @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

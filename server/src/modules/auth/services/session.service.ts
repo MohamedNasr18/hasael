@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { TokenService } from './token.service.js';
 import { PrismaService } from '../../../database/prisma.service.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 import { Role } from '../../../generated/prisma/enums.js';
 
 @Injectable()
@@ -25,34 +26,54 @@ export class SessionService {
     sessionExpiresAt: Date;
     tokenExpiresAt: Date;
   }) {
-    return this.prisma.$transaction(async (tx) => {
-      const session = await tx.userSession.create({
-        data: {
-          id: data.id,
-          userId: data.userId,
-          activeRole: data.activeRole,
-          userAgent: data.userAgent,
-          ipAddress: data.ipAddress,
-          expiresAt: data.sessionExpiresAt,
-        },
-      });
+    return this.prisma.$transaction((tx) =>
+      this.createSessionWithClient(tx, data),
+    );
+  }
 
-      await tx.refreshToken.create({
-        data: {
-          sessionId: session.id,
-          tokenHash: data.refreshTokenHash,
-          // a token can never outlive its session
-          expiresAt: new Date(
-            Math.min(
-              data.tokenExpiresAt.getTime(),
-              data.sessionExpiresAt.getTime(),
-            ),
-          ),
-        },
-      });
-
-      return session;
+  /**
+   * Same as `createSession`, but joins the caller's transaction so user,
+   * role, profile and session can be created atomically.
+   */
+  async createSessionWithClient(
+    client: Prisma.TransactionClient,
+    data: {
+      id: string;
+      userId: string;
+      refreshTokenHash: string;
+      activeRole: Role | null;
+      userAgent: string | null;
+      ipAddress: string | null;
+      sessionExpiresAt: Date;
+      tokenExpiresAt: Date;
+    },
+  ) {
+    const session = await client.userSession.create({
+      data: {
+        id: data.id,
+        userId: data.userId,
+        activeRole: data.activeRole,
+        userAgent: data.userAgent,
+        ipAddress: data.ipAddress,
+        expiresAt: data.sessionExpiresAt,
+      },
     });
+
+    await client.refreshToken.create({
+      data: {
+        sessionId: session.id,
+        tokenHash: data.refreshTokenHash,
+        // a token can never outlive its session
+        expiresAt: new Date(
+          Math.min(
+            data.tokenExpiresAt.getTime(),
+            data.sessionExpiresAt.getTime(),
+          ),
+        ),
+      },
+    });
+
+    return session;
   }
 
   async revokeSession(sessionId: string) {

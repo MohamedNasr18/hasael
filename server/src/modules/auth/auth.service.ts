@@ -18,6 +18,7 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { Role } from '../../generated/prisma/enums.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.js';
+import { ensureRoleProfile } from '../users/profiles/profile-provisioning.js';
 
 @Injectable()
 export class AuthService {
@@ -29,39 +30,46 @@ export class AuthService {
     private readonly prisma: PrismaService,
   ) {}
   async register(body: RegisterDto) {
-    if (body.password !== body.confirmPassword) {
-      throw new BadRequestException('Passwords do not match');
+    if (!body.role) {
+      throw new BadRequestException('Role is required');
     }
 
-    const selectedRole = body.role ?? Role.FARM_OWNER;
+    const selectedRole = body.role;
     if (selectedRole === Role.ADMIN) {
       throw new BadRequestException('You cannot register with ADMIN role');
+    }
+
+    if (body.password !== body.confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
     }
 
     const passwordHash = await this.passwordService.hashPassword(body.password);
 
     try {
-      const newUser = await this.prisma.user.create({
-        data: {
-          fullName: body.fullName,
-          email: body.email,
-          passwordHash,
-          phone: body.phone,
-          avatarUrl: body.avatarUrl,
-          roles: { create: { role: selectedRole } },
-        },
-        include: { roles: true },
-      });
+      // User, initial role, role profile and session are created together so a
+      // failed registration leaves no partial records.
+      return await this.prisma.$transaction(async (tx) => {
+        const newUser = await tx.user.create({
+          data: {
+            fullName: body.fullName,
+            email: body.email,
+            passwordHash,
+            phone: body.phone,
+            avatarUrl: body.avatarUrl,
+            roles: { create: { role: selectedRole } },
+          },
+          include: { roles: true },
+        });
 
-      return {
-        message: 'User registered successfully',
-        user: {
-          id: newUser.id,
-          fullName: newUser.fullName,
-          email: newUser.email,
-          roles: newUser.roles,
-        },
-      };
+        await ensureRoleProfile(tx, newUser.id, selectedRole);
+
+        return this.createAuthResult(
+          newUser,
+          selectedRole,
+          'User registered successfully',
+          tx,
+        );
+      });
     } catch (e) {
       if (
         e instanceof Prisma.PrismaClientKnownRequestError &&
@@ -109,7 +117,7 @@ export class AuthService {
   async googleLogin(body: GoogleSignupDto) {
     const profile = await this.googleService.verifyIdToken(body.idToken);
 
-    const selectedRole = body.role ?? Role.FARM_OWNER;
+    const selectedRole = body.role;
     if (selectedRole === Role.ADMIN) {
       throw new BadRequestException('You cannot register with ADMIN role');
     }
@@ -142,17 +150,35 @@ export class AuthService {
           include: { roles: true },
         });
       } else {
+        if (!selectedRole) {
+          throw new BadRequestException('Role is required');
+        }
+
+        const initialRole = selectedRole;
+
         try {
-          user = await this.prisma.user.create({
-            data: {
-              fullName: profile.name,
-              email: profile.email,
-              googleId: profile.sub,
-              avatarUrl: profile.picture,
-              emailVerifiedAt: new Date(),
-              roles: { create: { role: selectedRole } },
-            },
-            include: { roles: true },
+          // New Google accounts provision their role and profile atomically.
+          return await this.prisma.$transaction(async (tx) => {
+            const created = await tx.user.create({
+              data: {
+                fullName: profile.name,
+                email: profile.email,
+                googleId: profile.sub,
+                avatarUrl: profile.picture,
+                emailVerifiedAt: new Date(),
+                roles: { create: { role: initialRole } },
+              },
+              include: { roles: true },
+            });
+
+            await ensureRoleProfile(tx, created.id, initialRole);
+
+            return this.createAuthResult(
+              created,
+              initialRole,
+              'Google login successful',
+              tx,
+            );
           });
         } catch (error) {
           if (
@@ -171,6 +197,10 @@ export class AuthService {
           }
         }
       }
+    }
+
+    if (!user) {
+      throw new ConflictException('Could not complete Google sign-in');
     }
 
     return this.createAuthResult(
@@ -356,6 +386,7 @@ export class AuthService {
     },
     activeRole: Role | null,
     message: string,
+    client?: Prisma.TransactionClient,
   ) {
     const sessionId = randomUUID();
 
@@ -370,10 +401,9 @@ export class AuthService {
       sessionId,
     });
 
-    const refreshTokenHash =
-      await this.tokenService.hashRefreshToken(refreshToken);
+    const refreshTokenHash = this.tokenService.hashRefreshToken(refreshToken);
 
-    await this.sessionService.createSession({
+    const sessionData = {
       id: sessionId,
       userId: user.id,
       refreshTokenHash,
@@ -382,7 +412,13 @@ export class AuthService {
       ipAddress: null,
       sessionExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       tokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    });
+    };
+
+    if (client) {
+      await this.sessionService.createSessionWithClient(client, sessionData);
+    } else {
+      await this.sessionService.createSession(sessionData);
+    }
 
     return {
       message,

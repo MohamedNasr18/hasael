@@ -41,6 +41,59 @@ describe('AuthController', () => {
     );
   });
 
+  describe('register', () => {
+    it('registers, sets auth cookies and returns the user', async () => {
+      const dto = {
+        fullName: 'Test User',
+        email: 'test@example.com',
+        password: 'Password123!',
+        confirmPassword: 'Password123!',
+        role: 'FARM_OWNER',
+      };
+      const response = { cookie: vi.fn() };
+
+      vi.mocked(authService.register).mockResolvedValue({
+        message: 'User registered successfully',
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        user: {
+          id: 'user-1',
+          fullName: 'Test User',
+          email: 'test@example.com',
+          roles: [{ role: 'FARM_OWNER' }],
+          activeRole: 'FARM_OWNER',
+        },
+      } as never);
+
+      const result = await authController.register(
+        dto as never,
+        response as never,
+      );
+
+      expect(authService.register).toHaveBeenCalledWith(dto);
+      expect(response.cookie).toHaveBeenCalledWith(
+        'accessToken',
+        'access-token',
+        expect.any(Object),
+      );
+      expect(response.cookie).toHaveBeenCalledWith(
+        'refreshToken',
+        'refresh-token',
+        expect.any(Object),
+      );
+      expect(result).toEqual({
+        message: 'User registered successfully',
+        user: {
+          id: 'user-1',
+          fullName: 'Test User',
+          email: 'test@example.com',
+          roles: [{ role: 'FARM_OWNER' }],
+          activeRole: 'FARM_OWNER',
+        },
+      });
+    });
+  });
+
   describe('login', () => {
     it('should call authService.login and set cookies', async () => {
       const dto = {
