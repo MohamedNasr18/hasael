@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
 
@@ -12,7 +13,7 @@ import { SessionService } from './services/session.service.js';
 import { GoogleService } from './services/google.service.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
-import { Role } from '../../generated/prisma/enums.js';
+import { Role, UserStatus } from '../../generated/prisma/enums.js';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -164,6 +165,7 @@ describe('AuthService', () => {
         email: 'test@example.com',
         fullName: 'Test User',
         passwordHash: 'hashed-password',
+        status: UserStatus.ACTIVE,
         roles: [{ role: Role.FARM_OWNER }],
       } as never);
 
@@ -239,159 +241,343 @@ describe('AuthService', () => {
         } as never),
       ).rejects.toThrow(UnauthorizedException);
     });
+
+    it('should reject password login for a suspended account', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: 'user-1',
+        email: 'test@example.com',
+        passwordHash: 'hashed-password',
+        status: UserStatus.SUSPENDED,
+        roles: [{ role: Role.FARM_OWNER }],
+      } as never);
+
+      vi.mocked(passwordService.comparePassword).mockResolvedValue(true);
+
+      await expect(
+        authService.login({
+          email: 'test@example.com',
+          password: 'Password123!',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+      expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
+      expect(tokenService.generateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it('should not reveal account suspension when the password is incorrect', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: 'user-1',
+        email: 'test@example.com',
+        passwordHash: 'hashed-password',
+        status: UserStatus.SUSPENDED,
+        roles: [{ role: Role.FARM_OWNER }],
+      } as never);
+
+      vi.mocked(passwordService.comparePassword).mockResolvedValue(false);
+
+      await expect(
+        authService.login({
+          email: 'test@example.com',
+          password: 'WrongPassword123!',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+      expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
+      expect(tokenService.generateRefreshToken).not.toHaveBeenCalled();
+    });
   });
 
   describe('googleLogin', () => {
-    const mockTokenFlow = () => {
+    const profile = {
+      sub: 'google-1',
+      email: 'google@example.com',
+      name: 'Google User',
+      picture: 'https://example.com/avatar.png',
+    };
+
+    const linkedUser = {
+      id: 'user-google',
+      fullName: 'Google User',
+      email: profile.email,
+      googleId: profile.sub,
+      status: UserStatus.ACTIVE,
+      roles: [{ role: Role.INVESTOR }],
+    };
+
+    const credentials = {
+      idToken: 'google-id-token',
+    };
+
+    const uniqueConstraintError = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '7.10.1',
+      });
+
+    const expectNoSession = () => {
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+
+      expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
+
+      expect(tokenService.generateRefreshToken).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      vi.mocked(googleService.verifyIdToken).mockResolvedValue(profile);
+
       vi.mocked(tokenService.generateAccessToken).mockResolvedValue(
         'access-token',
       );
+
       vi.mocked(tokenService.generateRefreshToken).mockResolvedValue(
         'refresh-token',
       );
+
       vi.mocked(tokenService.hashRefreshToken).mockResolvedValue(
         'refresh-hash',
       );
+
       vi.mocked(sessionService.createSession).mockResolvedValue({
         id: 'session-1',
       } as never);
-    };
+    });
 
     it('should create an account for a new Google user', async () => {
-      vi.mocked(googleService.verifyIdToken).mockResolvedValue({
-        sub: 'google-1',
-        email: 'google@example.com',
-        name: 'Google User',
-        picture: 'https://example.com/avatar.png',
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+
+      vi.mocked(prisma.user.create).mockResolvedValue(linkedUser as never);
+
+      const result = await authService.googleLogin({
+        ...credentials,
+        role: Role.INVESTOR,
       });
+
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: profile.email,
+            googleId: profile.sub,
+            emailVerifiedAt: expect.any(Date),
+            roles: {
+              create: { role: Role.INVESTOR },
+            },
+          }),
+        }),
+      );
+
+      expect(result.accessToken).toBe('access-token');
+      expect(result.user.activeRole).toBe(Role.INVESTOR);
+      expect(sessionService.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject automatic linking by email', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...linkedUser,
+          googleId: null,
+          passwordHash: 'existing-password-hash',
+          emailVerifiedAt: null,
+        } as never);
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ConflictException,
+      );
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should reject automatic linking even for a verified local email', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...linkedUser,
+          googleId: null,
+          passwordHash: 'existing-password-hash',
+          emailVerifiedAt: new Date(),
+        } as never);
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ConflictException,
+      );
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should log in an already linked Google account', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(linkedUser as never);
+
+      const result = await authService.googleLogin(credentials);
+
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+
+      expect(result.message).toBe('Google login successful');
+      expect(result.user.id).toBe(linkedUser.id);
+      expect(result.user.activeRole).toBe(Role.INVESTOR);
+    });
+
+    it('should reject an email linked to a different Google account', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...linkedUser,
+          googleId: 'google-other',
+        } as never);
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ConflictException,
+      );
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should reject a suspended Google account', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        ...linkedUser,
+        status: UserStatus.SUSPENDED,
+      } as never);
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should reject ADMIN registration before Google verification', async () => {
+      await expect(
+        authService.googleLogin({
+          ...credentials,
+          role: Role.ADMIN,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(googleService.verifyIdToken).not.toHaveBeenCalled();
+
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should preserve existing roles when another role is requested', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(linkedUser as never);
+
+      const result = await authService.googleLogin({
+        ...credentials,
+        role: Role.SERVICE_PROVIDER,
+      });
+
+      expect(result.user.id).toBe(linkedUser.id);
+
+      expect(result.user.roles).toEqual([{ role: Role.INVESTOR }]);
+
+      expect(result.user.activeRole).toBe(Role.INVESTOR);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('should recover concurrent creation using the same Google ID', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(linkedUser as never);
+
+      vi.mocked(prisma.user.create).mockRejectedValue(uniqueConstraintError());
+
+      const result = await authService.googleLogin(credentials);
+
+      expect(prisma.user.findUnique).toHaveBeenLastCalledWith({
+        where: { googleId: profile.sub },
+        include: { roles: true },
+      });
+
+      expect(result.user.id).toBe(linkedUser.id);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(sessionService.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject concurrent conflicts without a matching Google ID', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+
+      vi.mocked(prisma.user.create).mockRejectedValue(uniqueConstraintError());
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ConflictException,
+      );
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+
+      expectNoSession();
+    });
+
+    it('should reject suspended accounts recovered after concurrent creation', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...linkedUser,
+          status: UserStatus.SUSPENDED,
+        } as never);
+
+      vi.mocked(prisma.user.create).mockRejectedValue(uniqueConstraintError());
+
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      expectNoSession();
+    });
+
+    it('should propagate unexpected database errors', async () => {
+      const databaseError = new Error('Database unavailable');
 
       vi.mocked(prisma.user.findUnique)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null);
 
-      vi.mocked(prisma.user.create).mockResolvedValue({
-        id: 'user-google',
-        fullName: 'Google User',
-        email: 'google@example.com',
-        roles: [{ role: Role.INVESTOR }],
-      } as never);
+      vi.mocked(prisma.user.create).mockRejectedValue(databaseError);
 
-      mockTokenFlow();
-
-      const result = await authService.googleLogin({
-        idToken: 'google-id-token',
-        role: Role.INVESTOR,
-      } as never);
-
-      expect(prisma.user.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            email: 'google@example.com',
-            googleId: 'google-1',
-            emailVerifiedAt: expect.any(Date),
-            roles: { create: { role: Role.INVESTOR } },
-          }),
-        }),
+      await expect(authService.googleLogin(credentials)).rejects.toBe(
+        databaseError,
       );
-      expect(result.accessToken).toBe('access-token');
-      expect(result.user.activeRole).toBe(Role.INVESTOR);
+
+      expectNoSession();
     });
 
-    it('should link Google to an existing account with the same email', async () => {
-      const existing = {
-        id: 'user-1',
-        fullName: 'Existing User',
-        email: 'google@example.com',
-        googleId: null,
-        avatarUrl: null,
-        emailVerifiedAt: null,
-        roles: [{ role: Role.FARM_OWNER }],
-      };
+    it('should reject invalid Google tokens without creating an account', async () => {
+      vi.mocked(googleService.verifyIdToken).mockRejectedValue(
+        new UnauthorizedException('Invalid Google ID token'),
+      );
 
-      vi.mocked(googleService.verifyIdToken).mockResolvedValue({
-        sub: 'google-1',
-        email: 'google@example.com',
-        name: 'Google User',
-        picture: 'https://example.com/avatar.png',
-      });
+      await expect(authService.googleLogin(credentials)).rejects.toThrow(
+        UnauthorizedException,
+      );
 
-      vi.mocked(prisma.user.findUnique)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(existing as never);
-
-      vi.mocked(prisma.user.update).mockResolvedValue({
-        ...existing,
-        googleId: 'google-1',
-        emailVerifiedAt: new Date(),
-        avatarUrl: 'https://example.com/avatar.png',
-      } as never);
-
-      mockTokenFlow();
-
-      const result = await authService.googleLogin({
-        idToken: 'google-id-token',
-      } as never);
-
-      expect(prisma.user.update).toHaveBeenCalledWith({
-        where: { id: existing.id },
-        data: {
-          googleId: 'google-1',
-          emailVerifiedAt: expect.any(Date),
-          avatarUrl: 'https://example.com/avatar.png',
-        },
-        include: { roles: true },
-      });
-      expect(result.accessToken).toBe('access-token');
-    });
-
-    it('should log in an already linked Google account', async () => {
-      vi.mocked(googleService.verifyIdToken).mockResolvedValue({
-        sub: 'google-1',
-        email: 'google@example.com',
-        name: 'Google User',
-        picture: 'https://example.com/avatar.png',
-      });
-
-      vi.mocked(prisma.user.findUnique).mockResolvedValue({
-        id: 'user-1',
-        fullName: 'Google User',
-        email: 'google@example.com',
-        googleId: 'google-1',
-        roles: [{ role: Role.FARM_OWNER }],
-      } as never);
-
-      mockTokenFlow();
-
-      const result = await authService.googleLogin({
-        idToken: 'google-id-token',
-      } as never);
-
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
       expect(prisma.user.create).not.toHaveBeenCalled();
       expect(prisma.user.update).not.toHaveBeenCalled();
-      expect(result.message).toBe('Google login successful');
-    });
 
-    it('should reject an email linked to a different Google account', async () => {
-      vi.mocked(googleService.verifyIdToken).mockResolvedValue({
-        sub: 'google-1',
-        email: 'google@example.com',
-        name: 'Google User',
-      });
-
-      vi.mocked(prisma.user.findUnique)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({
-          id: 'user-1',
-          email: 'google@example.com',
-          googleId: 'google-other',
-          roles: [],
-        } as never);
-
-      await expect(
-        authService.googleLogin({ idToken: 'google-id-token' } as never),
-      ).rejects.toThrow(ConflictException);
-
-      expect(prisma.user.update).not.toHaveBeenCalled();
+      expectNoSession();
     });
   });
 
@@ -510,40 +696,42 @@ describe('AuthService', () => {
   });
 
   describe('logout', () => {
-  it('should revoke the session that owns the refresh token', async () => {
-    vi.mocked(sessionService.hashRefreshToken).mockReturnValue('hash-1');
-    vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue({
-      id: 'token-1',
-      sessionId: 'session-1',
-    } as never);
-    vi.mocked(sessionService.revokeSession).mockResolvedValue({
-      count: 1,
-    } as never);
+    it('should revoke the session that owns the refresh token', async () => {
+      vi.mocked(sessionService.hashRefreshToken).mockReturnValue('hash-1');
+      vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
+        {
+          id: 'token-1',
+          sessionId: 'session-1',
+        } as never,
+      );
+      vi.mocked(sessionService.revokeSession).mockResolvedValue({
+        count: 1,
+      } as never);
 
-    const result = await authService.logout('refresh-token');
+      const result = await authService.logout('refresh-token');
 
-    expect(sessionService.hashRefreshToken).toHaveBeenCalledWith(
-      'refresh-token',
-    );
-    expect(sessionService.findSessionByRefreshTokenHash).toHaveBeenCalledWith(
-      'hash-1',
-    );
-    expect(sessionService.revokeSession).toHaveBeenCalledWith('session-1');
-    expect(result).toEqual({ message: 'Logged Out Successfully' });
+      expect(sessionService.hashRefreshToken).toHaveBeenCalledWith(
+        'refresh-token',
+      );
+      expect(sessionService.findSessionByRefreshTokenHash).toHaveBeenCalledWith(
+        'hash-1',
+      );
+      expect(sessionService.revokeSession).toHaveBeenCalledWith('session-1');
+      expect(result).toEqual({ message: 'Logged Out Successfully' });
+    });
+
+    it('should succeed without revoking when the token is not found', async () => {
+      vi.mocked(sessionService.hashRefreshToken).mockReturnValue('hash-1');
+      vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
+        null,
+      );
+
+      const result = await authService.logout('unknown-token');
+
+      expect(sessionService.revokeSession).not.toHaveBeenCalled();
+      expect(result).toEqual({ message: 'Logged Out Successfully' });
+    });
   });
-
-  it('should succeed without revoking when the token is not found', async () => {
-    vi.mocked(sessionService.hashRefreshToken).mockReturnValue('hash-1');
-    vi.mocked(sessionService.findSessionByRefreshTokenHash).mockResolvedValue(
-      null,
-    );
-
-    const result = await authService.logout('unknown-token');
-
-    expect(sessionService.revokeSession).not.toHaveBeenCalled();
-    expect(result).toEqual({ message: 'Logged Out Successfully' });
-  });
-});
 
   describe('switchRole', () => {
     it('should switch to an assigned role', async () => {

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'node:crypto';
-
+import { UserStatus } from '../../../generated/prisma/enums.js';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { parseDurationMs } from '../../../common/utils/duration.js';
 import type { ForgotPasswordDto } from '../dto/forgot-password.dto.js';
@@ -40,7 +40,7 @@ export class PasswordResetService {
       where: { email: body.email },
     });
 
-    if (!user) {
+    if (!user || user.status !== UserStatus.ACTIVE) {
       return;
     }
 
@@ -79,12 +79,20 @@ export class PasswordResetService {
 
     const resetToken = await this.prisma.passwordResetToken.findUnique({
       where: { tokenHash: this.hashToken(body.token) },
+      include: {
+        user: {
+          select: {
+            status: true,
+          },
+        },
+      },
     });
 
     if (
       !resetToken ||
       resetToken.usedAt !== null ||
-      resetToken.expiresAt <= new Date()
+      resetToken.expiresAt <= new Date() ||
+      resetToken.user.status !== UserStatus.ACTIVE
     ) {
       throw new BadRequestException('Invalid or expired password reset token');
     }
@@ -99,6 +107,11 @@ export class PasswordResetService {
           id: resetToken.id,
           usedAt: null,
           expiresAt: { gt: new Date() },
+          user: {
+            is: {
+              status: UserStatus.ACTIVE,
+            },
+          },
         },
         data: { usedAt: new Date() },
       });
@@ -109,10 +122,19 @@ export class PasswordResetService {
         );
       }
 
-      await tx.user.update({
-        where: { id: resetToken.userId },
+      const updatedUser = await tx.user.updateMany({
+        where: {
+          id: resetToken.userId,
+          status: UserStatus.ACTIVE,
+        },
         data: { passwordHash },
       });
+
+      if (updatedUser.count !== 1) {
+        throw new BadRequestException(
+          'Invalid or expired password reset token',
+        );
+      }
 
       // A password reset invalidates every existing session.
       await tx.userSession.updateMany({

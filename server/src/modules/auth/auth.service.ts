@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -15,7 +16,7 @@ import { GoogleSignupDto } from './dto/google-signup.dto.js';
 import { SessionService } from './services/session.service.js';
 import { GoogleService } from './services/google.service.js';
 import { PrismaService } from '../../database/prisma.service.js';
-import { Role } from '../../generated/prisma/enums.js';
+import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.js';
 
@@ -98,6 +99,9 @@ export class AuthService {
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid email or password');
     }
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Account is unavailable');
+    }
 
     return this.createAuthResult(
       user,
@@ -107,12 +111,13 @@ export class AuthService {
   }
 
   async googleLogin(body: GoogleSignupDto) {
-    const profile = await this.googleService.verifyIdToken(body.idToken);
-
     const selectedRole = body.role ?? Role.FARM_OWNER;
+
     if (selectedRole === Role.ADMIN) {
       throw new BadRequestException('You cannot register with ADMIN role');
     }
+
+    const profile = await this.googleService.verifyIdToken(body.idToken);
 
     let user = await this.prisma.user.findUnique({
       where: { googleId: profile.sub },
@@ -126,21 +131,11 @@ export class AuthService {
       });
 
       if (existing) {
-        if (existing.googleId && existing.googleId !== profile.sub) {
-          throw new ConflictException(
-            'This email is already linked to another Google account',
-          );
+        if (existing.googleId !== profile.sub) {
+          throw new ConflictException('Could not complete Google sign-in');
         }
 
-        user = await this.prisma.user.update({
-          where: { id: existing.id },
-          data: {
-            googleId: profile.sub,
-            emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
-            avatarUrl: existing.avatarUrl ?? profile.picture,
-          },
-          include: { roles: true },
-        });
+        user = existing;
       } else {
         try {
           user = await this.prisma.user.create({
@@ -150,7 +145,9 @@ export class AuthService {
               googleId: profile.sub,
               avatarUrl: profile.picture,
               emailVerifiedAt: new Date(),
-              roles: { create: { role: selectedRole } },
+              roles: {
+                create: { role: selectedRole },
+              },
             },
             include: { roles: true },
           });
@@ -159,18 +156,23 @@ export class AuthService {
             error instanceof Prisma.PrismaClientKnownRequestError &&
             error.code === 'P2002'
           ) {
-            // A concurrent request may have created or linked the account.
             user = await this.prisma.user.findUnique({
               where: { googleId: profile.sub },
               include: { roles: true },
             });
-          }
 
-          if (!user) {
-            throw new ConflictException('Could not complete Google sign-in');
+            if (!user) {
+              throw new ConflictException('Could not complete Google sign-in');
+            }
+          } else {
+            throw error;
           }
         }
       }
+    }
+
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Account is unavailable');
     }
 
     return this.createAuthResult(
@@ -251,19 +253,19 @@ export class AuthService {
   }
 
   async logout(refreshToken: string) {
-  const refreshTokenHash = this.sessionService.hashRefreshToken(refreshToken);
+    const refreshTokenHash = this.sessionService.hashRefreshToken(refreshToken);
 
-  const token =
-    await this.sessionService.findSessionByRefreshTokenHash(refreshTokenHash);
+    const token =
+      await this.sessionService.findSessionByRefreshTokenHash(refreshTokenHash);
 
-  if (!token) {
+    if (!token) {
+      return { message: 'Logged Out Successfully' };
+    }
+
+    await this.sessionService.revokeSession(token.sessionId);
+
     return { message: 'Logged Out Successfully' };
   }
-
-  await this.sessionService.revokeSession(token.sessionId);
-
-  return { message: 'Logged Out Successfully' };
-}
   async switchRole(
     user: {
       userId: string;
