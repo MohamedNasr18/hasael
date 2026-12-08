@@ -28,10 +28,6 @@ const STATUS_BY_CODE: Record<number, { status: number; message: string }> = {
   },
 };
 
-/**
- * Converts unhandled Prisma errors into safe HTTP responses so database
- * details never leak to clients as a generic 500.
- */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(PrismaExceptionFilter.name);

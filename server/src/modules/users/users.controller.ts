@@ -1,11 +1,11 @@
-﻿import { Body, Controller, Get, Patch, Req, UseGuards } from '@nestjs/common';
+﻿import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../../common/decorators/current-user.decorator.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UsersService } from './users.service.js';
-
-interface AuthenticatedRequest {
-  user: { userId: string };
-}
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -15,12 +15,15 @@ export class UsersController {
   // The user id always comes from the verified JWT (never from the URL or body),
   // so a user can only read and update their own account.
   @Get('me')
-  getMe(@Req() req: AuthenticatedRequest) {
-    return this.usersService.getMe(req.user.userId);
+  getMe(@CurrentUser() user: AuthenticatedUser) {
+    return this.usersService.getMe(user.userId, user.activeRole);
   }
 
   @Patch('me')
-  updateMe(@Req() req: AuthenticatedRequest, @Body() dto: UpdateUserDto) {
-    return this.usersService.updateMe(req.user.userId, dto);
+  updateMe(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.usersService.updateMe(user.userId, dto, user.activeRole);
   }
 }

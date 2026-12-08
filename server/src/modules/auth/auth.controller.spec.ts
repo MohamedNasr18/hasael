@@ -182,7 +182,7 @@ describe('AuthController', () => {
       } as never);
 
       const result = await authController.switchRole(
-        request as never,
+        request.user as never,
         dto as never,
         response as never,
       );
