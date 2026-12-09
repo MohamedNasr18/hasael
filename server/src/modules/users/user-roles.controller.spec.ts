@@ -31,7 +31,7 @@ describe('UserRolesController', () => {
     ]);
 
     await expect(
-      controller.getMyRoles({ user: { userId: 'user-1' } }),
+      controller.getMyRoles('user-1'),
     ).resolves.toEqual({
       message: 'Roles retrieved successfully',
       roles: [Role.INVESTOR, Role.FARM_OWNER],
@@ -45,10 +45,7 @@ describe('UserRolesController', () => {
     } as never);
 
     await expect(
-      controller.assignRole(
-        { user: { userId: 'user-1' } },
-        { role: Role.FARM_OWNER },
-      ),
+      controller.assignRole('user-1', { role: Role.FARM_OWNER }),
     ).resolves.toEqual({
       message: 'Role assigned successfully',
       role: Role.FARM_OWNER,
@@ -63,10 +60,7 @@ describe('UserRolesController', () => {
     vi.mocked(roleAssignmentService.removeRole).mockResolvedValue(undefined);
 
     await expect(
-      controller.removeRole(
-        { user: { userId: 'user-1' } },
-        { role: Role.FARM_OWNER },
-      ),
+      controller.removeRole('user-1', { role: Role.FARM_OWNER }),
     ).resolves.toEqual({
       message: 'Role removed successfully',
       role: Role.FARM_OWNER,

@@ -1,22 +1,17 @@
-﻿import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import type { Role } from '../../generated/prisma/enums.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserProfileService } from './services/user-profile.service.js';
-import type { Role } from '../../generated/prisma/enums.js';
 
 @Injectable()
 export class UsersService {
   constructor(private readonly profile: UserProfileService) {}
 
-  async getMe(userId: string, activeRole: Role | null) {
-    const user = await this.profile.getById(userId);
-
-    return {
-      ...user,
-      activeRole,
-    };
+  getMe(userId: string, activeRole: Role | null) {
+    return this.profile.getById(userId, activeRole);
   }
 
-  updateMe(userId: string, dto: UpdateUserDto) {
-    return this.profile.update(userId, dto);
+  updateMe(userId: string, dto: UpdateUserDto, activeRole: Role | null) {
+    return this.profile.update(userId, dto, activeRole);
   }
 }

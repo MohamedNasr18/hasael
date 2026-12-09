@@ -38,14 +38,14 @@ describe('UsersService', () => {
   });
 
   it('returns the user with the active role from the session', async () => {
-    profileMock.getById.mockResolvedValue(user);
+    profileMock.getById.mockResolvedValueOnce({ ...user, activeRole: Role.INVESTOR });
 
     const result = await service.getMe(
       'user-1',
       Role.INVESTOR,
     );
 
-    expect(profileMock.getById).toHaveBeenCalledWith('user-1');
+    expect(profileMock.getById).toHaveBeenCalledWith('user-1', Role.INVESTOR);
 
     expect(result).toEqual({
       ...user,
@@ -54,10 +54,11 @@ describe('UsersService', () => {
   });
 
   it('preserves a null active role without selecting a default role', async () => {
-    profileMock.getById.mockResolvedValue(user);
+    profileMock.getById.mockResolvedValueOnce({ ...user, activeRole: null });
 
     const result = await service.getMe('user-1', null);
 
+    expect(profileMock.getById).toHaveBeenCalledWith('user-1', null);
     expect(result.activeRole).toBeNull();
     expect(result.roles).toEqual(user.roles);
   });
@@ -73,12 +74,13 @@ describe('UsersService', () => {
     profileMock.update.mockResolvedValue(updatedUser);
 
     await expect(
-      service.updateMe('user-1', dto),
+      service.updateMe('user-1', dto, Role.FARM_OWNER),
     ).resolves.toEqual(updatedUser);
 
     expect(profileMock.update).toHaveBeenCalledWith(
       'user-1',
       dto,
+      Role.FARM_OWNER,
     );
   });
 });

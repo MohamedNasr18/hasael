@@ -38,6 +38,7 @@ describe('AuthService', () => {
 
     sessionService = {
       createSession: vi.fn(),
+      createSessionWithClient: vi.fn(),
       validateSession: vi.fn(),
       validateSessionById: vi.fn(),
       findSessionByRefreshTokenHash: vi.fn(),
@@ -53,6 +54,7 @@ describe('AuthService', () => {
     } as unknown as GoogleService;
 
     prisma = {
+      $transaction: vi.fn((callback: any) => callback(prisma)),
       user: {
         findUnique: vi.fn(),
         create: vi.fn(),
@@ -64,6 +66,9 @@ describe('AuthService', () => {
       userSession: {
         updateMany: vi.fn(),
       },
+      investorProfile: { upsert: vi.fn() },
+      farmOwnerProfile: { upsert: vi.fn() },
+      serviceProviderProfile: { upsert: vi.fn() },
     } as unknown as PrismaService;
 
     authService = new AuthService(
@@ -76,32 +81,107 @@ describe('AuthService', () => {
   });
 
   describe('register', () => {
-    it('should register a new user', async () => {
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    const validBody = {
+      email: 'test@example.com',
+      fullName: 'Test User',
+      password: 'Password123!',
+      confirmPassword: 'Password123!',
+      role: Role.FARM_OWNER,
+    };
 
-      vi.mocked(passwordService.hashPassword).mockResolvedValue(
-        'hashed-password',
-      );
-
+    beforeEach(() => {
       vi.mocked(prisma.user.create).mockResolvedValue({
         id: 'user-1',
         fullName: 'Test User',
         email: 'test@example.com',
         roles: [{ role: Role.FARM_OWNER }],
       } as never);
+      vi.mocked(passwordService.hashPassword).mockResolvedValue(
+        'hashed-password',
+      );
+      vi.mocked(tokenService.generateAccessToken).mockResolvedValue(
+        'access-token',
+      );
+      vi.mocked(tokenService.generateRefreshToken).mockResolvedValue(
+        'refresh-token',
+      );
+      vi.mocked(tokenService.hashRefreshToken).mockReturnValue('refresh-hash');
+      vi.mocked(sessionService.createSessionWithClient).mockResolvedValue({
+        id: 'session-1',
+      } as never);
+    });
 
-      const result = await authService.register({
-        email: 'test@example.com',
-        fullName: 'Test User',
-        password: 'Password123!',
-        confirmPassword: 'Password123!',
+    it('registers a user with their initial role, profile and session', async () => {
+      const result = await authService.register(validBody);
+
+      expect(result.user.activeRole).toBe(Role.FARM_OWNER);
+      expect(result.accessToken).toBe('access-token');
+      expect(result.refreshToken).toBe('refresh-token');
+      expect(passwordService.hashPassword).toHaveBeenCalledWith('Password123!');
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            roles: { create: { role: Role.FARM_OWNER } },
+          }),
+        }),
+      );
+      expect(prisma.farmOwnerProfile.upsert).toHaveBeenCalledWith({
+        where: { userId: 'user-1' },
+        create: { userId: 'user-1' },
+        update: {},
+      });
+      expect(sessionService.createSessionWithClient).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({
+          userId: 'user-1',
+          activeRole: Role.FARM_OWNER,
+        }),
+      );
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+    });
+
+    it('provisions the profile that matches the chosen role', async () => {
+      vi.mocked(prisma.user.create).mockResolvedValue({
+        id: 'user-2',
+        fullName: 'Investor',
+        email: 'investor@example.com',
+        roles: [{ role: Role.INVESTOR }],
       } as never);
 
-      expect(result).toBeDefined();
+      await authService.register({
+        ...validBody,
+        email: 'investor@example.com',
+        role: Role.INVESTOR,
+      });
 
-      expect(passwordService.hashPassword).toHaveBeenCalledWith('Password123!');
+      expect(prisma.investorProfile.upsert).toHaveBeenCalledWith({
+        where: { userId: 'user-2' },
+        create: { userId: 'user-2' },
+        update: {},
+      });
+      expect(prisma.farmOwnerProfile.upsert).not.toHaveBeenCalled();
+    });
 
-      expect(prisma.user.create).toHaveBeenCalled();
+    it('does not create a session if profile provisioning fails', async () => {
+      vi.mocked(prisma.farmOwnerProfile.upsert).mockRejectedValue(
+        new Error('profile insert failed'),
+      );
+
+      await expect(authService.register(validBody)).rejects.toThrow(
+        'profile insert failed',
+      );
+      expect(sessionService.createSessionWithClient).not.toHaveBeenCalled();
+    });
+
+    it('provisions the default role when registration omits a role', async () => {
+      const result = await authService.register({ ...validBody, role: undefined });
+
+      expect(result.user.activeRole).toBe(Role.FARM_OWNER);
+      expect(prisma.farmOwnerProfile.upsert).toHaveBeenCalled();
+      expect(sessionService.createSessionWithClient).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ activeRole: Role.FARM_OWNER }),
+      );
     });
 
     it('should throw ConflictException if email already exists', async () => {
@@ -113,14 +193,9 @@ describe('AuthService', () => {
         }),
       );
 
-      await expect(
-        authService.register({
-          email: 'test@example.com',
-          fullName: 'Test User',
-          password: 'Password123!',
-          confirmPassword: 'Password123!',
-        } as never),
-      ).rejects.toThrow(ConflictException);
+      await expect(authService.register(validBody)).rejects.toThrow(
+        ConflictException,
+      );
     });
 
     it('should throw ConflictException if phone already exists', async () => {
@@ -134,27 +209,20 @@ describe('AuthService', () => {
 
       await expect(
         authService.register({
-          email: 'test@example.com',
-          fullName: 'Test User',
-          password: 'Password123!',
-          confirmPassword: 'Password123!',
+          ...validBody,
           phone: '+201012345678',
-        } as never),
+        }),
       ).rejects.toThrow(ConflictException);
     });
 
     it('should reject ADMIN role registration', async () => {
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-
       await expect(
         authService.register({
-          email: 'test@example.com',
-          fullName: 'Test User',
-          password: 'Password123!',
-          confirmPassword: 'Password123!',
+          ...validBody,
           role: Role.ADMIN,
-        } as never),
+        }),
       ).rejects.toThrow(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 
@@ -318,6 +386,7 @@ describe('AuthService', () => {
 
     const expectNoSession = () => {
       expect(sessionService.createSession).not.toHaveBeenCalled();
+      expect(sessionService.createSessionWithClient).not.toHaveBeenCalled();
 
       expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
 
@@ -340,6 +409,9 @@ describe('AuthService', () => {
       );
 
       vi.mocked(sessionService.createSession).mockResolvedValue({
+        id: 'session-1',
+      } as never);
+      vi.mocked(sessionService.createSessionWithClient).mockResolvedValue({
         id: 'session-1',
       } as never);
     });
@@ -371,7 +443,33 @@ describe('AuthService', () => {
 
       expect(result.accessToken).toBe('access-token');
       expect(result.user.activeRole).toBe(Role.INVESTOR);
-      expect(sessionService.createSession).toHaveBeenCalledTimes(1);
+      expect(prisma.investorProfile.upsert).toHaveBeenCalledWith({
+        where: { userId: linkedUser.id },
+        create: { userId: linkedUser.id },
+        update: {},
+      });
+      expect(sessionService.createSessionWithClient).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ userId: linkedUser.id, activeRole: Role.INVESTOR }),
+      );
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+    });
+
+    it('provisions the default role when a new Google account omits it', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockResolvedValue({
+        ...linkedUser,
+        roles: [{ role: Role.FARM_OWNER }],
+      } as never);
+
+      const result = await authService.googleLogin(credentials);
+
+      expect(result.user.activeRole).toBe(Role.FARM_OWNER);
+      expect(prisma.farmOwnerProfile.upsert).toHaveBeenCalled();
+      expect(sessionService.createSessionWithClient).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ activeRole: Role.FARM_OWNER }),
+      );
     });
 
     it('should reject automatic linking by email', async () => {

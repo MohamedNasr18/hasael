@@ -1,20 +1,49 @@
 import { PrismaService } from "../../../database/prisma.service.js";
-import { ForbiddenException, ConflictException, Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import {
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    Injectable,
+    NotFoundException,
+} from "@nestjs/common";
+import { Prisma } from "../../../generated/prisma/client.js";
 import { Role } from "../../../generated/prisma/enums.js";
-import { UserRolesService } from "./user-roles.service.js";
+import { ensureRoleProfile } from "../profiles/profile-provisioning.js";
+
 @Injectable()
 export class RoleAssignmentService {
     constructor(private readonly prisma: PrismaService) { }
+
     async assignRole(userId: string, role: Role) {
-        if (role === Role.ADMIN)
+        if (role === Role.ADMIN) {
             throw new ForbiddenException("You cannot assign the ADMIN role to yourself");
-        const existRole = await this.prisma.userRole.findUnique({ where: { userId_role: { userId, role } } })
-        if (existRole)
-            throw new ConflictException('Role is already assigned');
-        return this.prisma.userRole.create({
-            data: { userId, role }
-        })
+        }
+
+        try {
+            return await this.prisma.$transaction(async (tx) => {
+                const userRole = await tx.userRole.create({
+                    data: { userId, role },
+                });
+
+                // The role and its profile are created together, so a role
+                // never exists without its profile. Safe to call repeatedly.
+                await ensureRoleProfile(tx, userId, role);
+
+                return userRole;
+            });
+        } catch (error) {
+            if (error instanceof Prisma.PrismaClientKnownRequestError) {
+                if (error.code === 'P2002') {
+                    throw new ConflictException('Role is already assigned');
+                }
+                if (error.code === 'P2003') {
+                    throw new NotFoundException('User not found');
+                }
+            }
+            throw error;
+        }
     }
+
     async removeRole(userId: string, role: Role) {
         await this.prisma.$transaction(async (tx) => {
             const hasRole = await tx.userRole.findUnique({ where: { userId_role: { userId, role } } })

@@ -1,10 +1,10 @@
-﻿import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Role } from '../../../generated/prisma/enums.js';
 import {
   SAFE_USER_SELECT,
   UserProfileService,
 } from './user-profile.service.js';
-import { Role } from '../../../generated/prisma/enums.js';
 
 describe('UserProfileService', () => {
   const prismaMock = {
@@ -43,9 +43,9 @@ describe('UserProfileService', () => {
 
       prismaMock.user.findUnique.mockResolvedValue(user);
 
-      const result = await service.getById('1');
+      const result = await service.getById('1', Role.FARM_OWNER);
 
-      expect(result).toEqual(user);
+      expect(result).toEqual({ ...user, activeRole: Role.FARM_OWNER });
 
       expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
         where: { id: '1' },
@@ -66,10 +66,25 @@ describe('UserProfileService', () => {
       expect(result).not.toHaveProperty('passwordHash');
     });
 
+    it('returns a null active role when the session has none', async () => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        id: '1',
+        email: 'a@b.com',
+        fullName: 'Ali Mohamed',
+        roles: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await expect(service.getById('1', null)).resolves.toMatchObject({
+        roles: [],
+        activeRole: null,
+      });
+    });
+
     it('throws NotFoundException when the user does not exist', async () => {
       prismaMock.user.findUnique.mockResolvedValue(null);
-
-      await expect(service.getById('1')).rejects.toThrow(
+      await expect(service.getById('1', null)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -80,7 +95,7 @@ describe('UserProfileService', () => {
         roles: [],
       });
 
-      await service.getById('1');
+      await service.getById('1', null);
 
       const query = prismaMock.user.findUnique.mock.calls[0][0];
 
@@ -101,41 +116,53 @@ describe('UserProfileService', () => {
 
       prismaMock.user.findUnique.mockResolvedValue(user);
 
-      const result = await service.getById('1');
+      const result = await service.getById('1', null);
 
       expect(result.roles).toEqual([]);
     });
   });
 
   describe('update', () => {
-    it('updates with the correct id and data', async () => {
-      prismaMock.user.update.mockResolvedValue({
+    it('updates with the correct id and data and returns roles', async () => {
+      const user = {
         id: '1',
+        email: 'a@b.com',
         fullName: 'Ali Mohamed',
-      });
+        roles: [{ role: Role.INVESTOR }],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      prismaMock.user.update.mockResolvedValue(user);
 
-      const res = await service.update('1', {
-        fullName: 'Ali Mohamed',
-      });
+      const res = await service.update(
+        '1',
+        { fullName: 'Ali Mohamed' },
+        Role.INVESTOR,
+      );
 
       expect(prismaMock.user.update).toHaveBeenCalledWith({
         where: { id: '1' },
         data: { fullName: 'Ali Mohamed' },
         select: SAFE_USER_SELECT,
       });
-
+      expect(res.roles).toEqual([Role.INVESTOR]);
+      expect(res.activeRole).toBe(Role.INVESTOR);
       expect(res).not.toHaveProperty('password');
       expect(res).not.toHaveProperty('passwordHash');
     });
 
     it('ignores undefined and unknown fields', async () => {
-      prismaMock.user.update.mockResolvedValue({ id: '1' });
+      prismaMock.user.update.mockResolvedValue({ id: '1', roles: [] });
 
-      await service.update('1', {
-        fullName: 'Ali Mohamed',
-        email: 'hack@x.com',
-        password: 'x',
-      } as any);
+      await service.update(
+        '1',
+        {
+          fullName: 'Ali Mohamed',
+          email: 'hack@x.com',
+          password: 'x',
+        } as any,
+        null,
+      );
 
       expect(prismaMock.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -145,7 +172,7 @@ describe('UserProfileService', () => {
     });
 
     it('throws BadRequestException when there is nothing to update', async () => {
-      await expect(service.update('1', {})).rejects.toThrow(
+      await expect(service.update('1', {}, null)).rejects.toThrow(
         BadRequestException,
       );
 
@@ -158,7 +185,7 @@ describe('UserProfileService', () => {
       });
 
       await expect(
-        service.update('1', { fullName: 'A' }),
+        service.update('1', { fullName: 'A' }, null),
       ).rejects.toThrow(NotFoundException);
     });
   });

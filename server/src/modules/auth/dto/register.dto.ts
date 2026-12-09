@@ -5,9 +5,6 @@ import {
   IsString,
   MinLength,
   IsEnum,
-  Matches,
-  IsPhoneNumber,
-  IsUrl,
 } from 'class-validator';
 
 import { Transform } from 'class-transformer';
@@ -40,9 +37,9 @@ export class RegisterDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  phone: string;
+  phone?: string;
 
   @IsString()
   @IsOptional()
-  avatarUrl: string;
+  avatarUrl?: string;
 }

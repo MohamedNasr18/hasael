@@ -41,6 +41,63 @@ describe('AuthController', () => {
     );
   });
 
+  describe('register', () => {
+    it('registers, sets auth cookies and returns the user', async () => {
+      const dto = {
+        fullName: 'Test User',
+        email: 'test@example.com',
+        password: 'Password123!',
+        confirmPassword: 'Password123!',
+        role: 'FARM_OWNER',
+      };
+      const response = { cookie: vi.fn() };
+      const assignedAt = new Date('2026-12-01T00:00:00Z');
+
+      vi.mocked(authService.register).mockResolvedValue({
+        message: 'User registered successfully',
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        user: {
+          id: 'user-1',
+          fullName: 'Test User',
+          email: 'test@example.com',
+          roles: [{ userId: 'user-1', role: 'FARM_OWNER', assignedAt }],
+          activeRole: 'FARM_OWNER',
+        },
+      } as never);
+
+      const result = await authController.register(
+        dto as never,
+        response as never,
+      );
+
+      expect(authService.register).toHaveBeenCalledWith(dto);
+      expect(response.cookie).toHaveBeenCalledWith(
+        'accessToken',
+        'access-token',
+        { httpOnly: true, secure: false, sameSite: 'strict', path: '/', maxAge: 900_000 },
+      );
+      expect(response.cookie).toHaveBeenCalledWith(
+        'refreshToken',
+        'refresh-token',
+        { httpOnly: true, secure: false, sameSite: 'strict', path: '/', maxAge: 604_800_000 },
+      );
+      expect(result).toEqual({
+        message: 'User registered successfully',
+        user: {
+          id: 'user-1',
+          fullName: 'Test User',
+          email: 'test@example.com',
+          roles: [{ userId: 'user-1', role: 'FARM_OWNER', assignedAt }],
+          activeRole: 'FARM_OWNER',
+        },
+      });
+      expect(JSON.parse(JSON.stringify(result)).user.roles[0].assignedAt).toBe(
+        '2026-12-01T00:00:00.000Z',
+      );
+    });
+  });
+
   describe('login', () => {
     it('should call authService.login and set cookies', async () => {
       const dto = {
@@ -182,7 +239,7 @@ describe('AuthController', () => {
       } as never);
 
       const result = await authController.switchRole(
-        request as never,
+        request.user as never,
         dto as never,
         response as never,
       );

@@ -10,6 +10,12 @@ describe('UsersController', () => {
   let getMe: ReturnType<typeof vi.fn>;
   let updateMe: ReturnType<typeof vi.fn>;
 
+  const authenticatedUser = {
+    userId: 'user-1',
+    sessionId: 'session-1',
+    activeRole: Role.FARM_OWNER,
+  };
+
   beforeEach(() => {
     getMe = vi.fn();
     updateMe = vi.fn();
@@ -23,72 +29,36 @@ describe('UsersController', () => {
   });
 
   it('gets the current user using the authenticated user id and active role', () => {
-    const request = {
-      user: {
-        userId: 'user-1',
-        sessionId: 'session-1',
-        activeRole: Role.FARM_OWNER,
-      },
-    };
-
     const user = {
       id: 'user-1',
+      roles: [{ userId: authenticatedUser.userId, role: Role.FARM_OWNER, assignedAt: new Date() }],
       activeRole: Role.FARM_OWNER,
     };
-
     getMe.mockReturnValue(user);
 
-    expect(controller.getMe(request)).toBe(user);
-
-    expect(getMe).toHaveBeenCalledWith(
-      'user-1',
-      Role.FARM_OWNER,
-    );
+    expect(controller.getMe(authenticatedUser)).toBe(user);
+    expect(getMe).toHaveBeenCalledWith('user-1', Role.FARM_OWNER);
   });
 
   it('supports a session with no active role', () => {
-    const request = {
-      user: {
-        userId: 'user-1',
-        sessionId: 'session-1',
-        activeRole: null,
-      },
-    };
-
-    const user = {
-      id: 'user-1',
-      activeRole: null,
-    };
-
+    const user = { ...authenticatedUser, activeRole: null };
     getMe.mockReturnValue(user);
 
-    expect(controller.getMe(request)).toBe(user);
-
+    expect(controller.getMe(user)).toBe(user);
     expect(getMe).toHaveBeenCalledWith('user-1', null);
   });
 
-  it('updates the current user using the authenticated user id', () => {
-    const request = {
-      user: {
-        userId: 'user-1',
-        sessionId: 'session-1',
-        activeRole: Role.FARM_OWNER,
-      },
-    };
-
-    const dto: UpdateUserDto = {
-      fullName: 'Ali Mohamed',
-    };
-
+  it('updates the current user using the authenticated user id and active role', () => {
+    const dto = { fullName: 'Ali' } as UpdateUserDto;
     const user = {
       id: 'user-1',
-      fullName: 'Ali Mohamed',
+      fullName: 'Ali',
+      roles: [Role.FARM_OWNER],
+      activeRole: Role.FARM_OWNER,
     };
-
     updateMe.mockReturnValue(user);
 
-    expect(controller.updateMe(request, dto)).toBe(user);
-
-    expect(updateMe).toHaveBeenCalledWith('user-1', dto);
+    expect(controller.updateMe(authenticatedUser, dto)).toBe(user);
+    expect(updateMe).toHaveBeenCalledWith('user-1', dto, Role.FARM_OWNER);
   });
 });

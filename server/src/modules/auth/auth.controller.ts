@@ -23,9 +23,12 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { GoogleSignupDto } from './dto/google-signup.dto.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
-import { Role } from '../../generated/prisma/enums.js';
 import { PasswordResetService } from './services/password-reset.service.js';
 import { parseDurationMs } from '../../common/utils/duration.js';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../../common/decorators/current-user.decorator.js';
 
 const AUTH_THROTTLE_TTL = Number(process.env.THROTTLE_TTL_MS ?? 60_000);
 const AUTH_THROTTLE_LIMIT = Number(process.env.THROTTLE_AUTH_LIMIT ?? 10);
@@ -56,8 +59,18 @@ export class AuthController {
     },
   })
   @Post('register')
-  register(@Body() registerDto: RegisterDto) {
-    return this.authService.register(registerDto);
+  async register(
+    @Body() registerDto: RegisterDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authService.register(registerDto);
+
+    this.setAuthCookies(response, result);
+
+    return {
+      message: result.message,
+      user: result.user,
+    };
   }
 
   @Throttle({
@@ -170,17 +183,11 @@ async logout(
   @UseGuards(JwtAuthGuard)
   @Post('switch-role')
   async switchRole(
-    @Req()
-    request: {
-      user: { userId: string; sessionId: string; activeRole: Role | null };
-    },
+    @CurrentUser() user: AuthenticatedUser,
     @Body() switchRoleDto: SwitchRoleDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.authService.switchRole(
-      request.user,
-      switchRoleDto,
-    );
+    const result = await this.authService.switchRole(user, switchRoleDto);
 
     response.cookie(
       'accessToken',
@@ -197,12 +204,12 @@ async logout(
   @UseGuards(JwtAuthGuard)
   @Patch('change-password')
   async changePassword(
-    @Req() request: { user: { userId: string } },
+    @CurrentUser('userId') userId: string,
     @Body() changePasswordDto: ChangePasswordDto,
     @Res({ passthrough: true }) response: Response,
   ) {
     const result = await this.authService.changePassword(
-      request.user,
+      { userId },
       changePasswordDto,
     );
 

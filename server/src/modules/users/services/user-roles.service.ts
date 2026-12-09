@@ -19,4 +19,14 @@ export class UserRolesService {
         })
         return userRole !== null
     }
+
+    // Checks whether a user has at least one of the given roles (assigned only)
+    async hasAnyRole(userId: string, roles: Role[]) {
+        if (roles.length === 0) return false
+        const userRole = await this.prisma.userRole.findFirst({
+            where: { userId, role: { in: roles } },
+            select: { userId: true },
+        })
+        return userRole !== null
+    }
 }

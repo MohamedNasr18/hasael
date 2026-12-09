@@ -10,6 +10,7 @@ describe('UserRolesService', () => {
             userRole: {
                 findMany: vi.fn(),
                 findUnique: vi.fn(),
+                findFirst: vi.fn(),
             },
         };
         service = new UserRolesService(prisma);
@@ -34,5 +35,30 @@ describe('UserRolesService', () => {
         prisma.userRole.findUnique.mockResolvedValue(null);
         const result = await service.hasRole('user-1', Role.INVESTOR);
         expect(result).toBe(false);
+    });
+    it('hasAnyRole: returns true when at least one role is assigned', async () => {
+        prisma.userRole.findFirst.mockResolvedValue({ userId: 'user-1' });
+        const result = await service.hasAnyRole('user-1', [
+            Role.INVESTOR,
+            Role.FARM_OWNER,
+        ]);
+        expect(result).toBe(true);
+        expect(prisma.userRole.findFirst).toHaveBeenCalledWith({
+            where: {
+                userId: 'user-1',
+                role: { in: [Role.INVESTOR, Role.FARM_OWNER] },
+            },
+            select: { userId: true },
+        });
+    });
+    it('hasAnyRole: returns false when no role is assigned', async () => {
+        prisma.userRole.findFirst.mockResolvedValue(null);
+        const result = await service.hasAnyRole('user-1', [Role.INVESTOR]);
+        expect(result).toBe(false);
+    });
+    it('hasAnyRole: returns false for an empty role list without querying', async () => {
+        const result = await service.hasAnyRole('user-1', []);
+        expect(result).toBe(false);
+        expect(prisma.userRole.findFirst).not.toHaveBeenCalled();
     });
 });
