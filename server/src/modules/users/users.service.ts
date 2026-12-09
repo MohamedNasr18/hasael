@@ -1,4 +1,4 @@
-﻿import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { Role } from '../../generated/prisma/enums.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserProfileService } from './services/user-profile.service.js';

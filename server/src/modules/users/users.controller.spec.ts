@@ -19,23 +19,33 @@ describe('UsersController', () => {
   beforeEach(() => {
     getMe = vi.fn();
     updateMe = vi.fn();
+
     usersService = {
       getMe,
       updateMe,
     } as unknown as UsersService;
+
     controller = new UsersController(usersService);
   });
 
   it('gets the current user using the authenticated user id and active role', () => {
     const user = {
       id: 'user-1',
-      roles: [Role.FARM_OWNER],
+      roles: [{ userId: authenticatedUser.userId, role: Role.FARM_OWNER, assignedAt: new Date() }],
       activeRole: Role.FARM_OWNER,
     };
     getMe.mockReturnValue(user);
 
     expect(controller.getMe(authenticatedUser)).toBe(user);
     expect(getMe).toHaveBeenCalledWith('user-1', Role.FARM_OWNER);
+  });
+
+  it('supports a session with no active role', () => {
+    const user = { ...authenticatedUser, activeRole: null };
+    getMe.mockReturnValue(user);
+
+    expect(controller.getMe(user)).toBe(user);
+    expect(getMe).toHaveBeenCalledWith('user-1', null);
   });
 
   it('updates the current user using the authenticated user id and active role', () => {

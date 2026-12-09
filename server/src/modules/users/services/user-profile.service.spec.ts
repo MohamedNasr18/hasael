@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Role } from '../../../generated/prisma/enums.js';
 import {
@@ -8,8 +8,12 @@ import {
 
 describe('UserProfileService', () => {
   const prismaMock = {
-    user: { findUnique: vi.fn(), update: vi.fn() },
+    user: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
+    },
   };
+
   let service: UserProfileService;
 
   beforeEach(() => {
@@ -18,26 +22,48 @@ describe('UserProfileService', () => {
   });
 
   describe('getById', () => {
-    it('returns the user with role names and the active role', async () => {
+    it('returns the user and assigned roles using safe selections', async () => {
       const user = {
         id: '1',
         email: 'a@b.com',
         fullName: 'Ali Mohamed',
-        roles: [{ role: Role.INVESTOR }, { role: Role.FARM_OWNER }],
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        roles: [
+          {
+            userId: '1',
+            role: Role.FARM_OWNER,
+            assignedAt: new Date('2026-12-01T00:00:00Z'),
+          },
+          {
+            userId: '1',
+            role: Role.INVESTOR,
+            assignedAt: new Date('2026-12-02T00:00:00Z'),
+          },
+        ],
       };
+
       prismaMock.user.findUnique.mockResolvedValue(user);
 
-      await expect(service.getById('1', Role.FARM_OWNER)).resolves.toEqual({
-        ...user,
-        roles: [Role.INVESTOR, Role.FARM_OWNER],
-        activeRole: Role.FARM_OWNER,
-      });
+      const result = await service.getById('1', Role.FARM_OWNER);
+
+      expect(result).toEqual({ ...user, activeRole: Role.FARM_OWNER });
+
       expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
         where: { id: '1' },
-        select: SAFE_USER_SELECT,
+        select: {
+          ...SAFE_USER_SELECT,
+          roles: {
+            select: {
+              userId: true,
+              role: true,
+              assignedAt: true,
+            },
+          },
+        },
       });
+
+      expect(result.roles).toHaveLength(2);
+      expect(result).not.toHaveProperty('password');
+      expect(result).not.toHaveProperty('passwordHash');
     });
 
     it('returns a null active role when the session has none', async () => {
@@ -63,10 +89,36 @@ describe('UserProfileService', () => {
       );
     });
 
-    it('never selects the password field', () => {
-      expect(Object.keys(SAFE_USER_SELECT)).not.toContain('password');
-      expect(Object.keys(SAFE_USER_SELECT)).not.toContain('passwordHash');
-      expect(SAFE_USER_SELECT).toHaveProperty('roles');
+    it('never selects the password field', async () => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        id: '1',
+        roles: [],
+      });
+
+      await service.getById('1', null);
+
+      const query = prismaMock.user.findUnique.mock.calls[0][0];
+
+      expect(query.select).not.toHaveProperty('password');
+      expect(query.select).not.toHaveProperty('passwordHash');
+
+      expect(SAFE_USER_SELECT).not.toHaveProperty('password');
+      expect(SAFE_USER_SELECT).not.toHaveProperty('passwordHash');
+    });
+
+    it('returns an empty roles array when the user has no roles', async () => {
+      const user = {
+        id: '1',
+        email: 'a@b.com',
+        fullName: 'Ali Mohamed',
+        roles: [],
+      };
+
+      prismaMock.user.findUnique.mockResolvedValue(user);
+
+      const result = await service.getById('1', null);
+
+      expect(result.roles).toEqual([]);
     });
   });
 
@@ -123,11 +175,14 @@ describe('UserProfileService', () => {
       await expect(service.update('1', {}, null)).rejects.toThrow(
         BadRequestException,
       );
+
       expect(prismaMock.user.update).not.toHaveBeenCalled();
     });
 
     it('maps Prisma P2025 to NotFoundException', async () => {
-      prismaMock.user.update.mockRejectedValue({ code: 'P2025' });
+      prismaMock.user.update.mockRejectedValue({
+        code: 'P2025',
+      });
 
       await expect(
         service.update('1', { fullName: 'A' }, null),

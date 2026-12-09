@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { TokenService } from './token.service.js';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
-import { Role } from '../../../generated/prisma/enums.js';
+import { Role, UserStatus } from '../../../generated/prisma/enums.js';
 
 @Injectable()
 export class SessionService {
@@ -93,7 +93,15 @@ export class SessionService {
   async findSessionByRefreshTokenHash(refreshTokenHash: string) {
     return this.prisma.refreshToken.findUnique({
       where: { tokenHash: refreshTokenHash },
-      include: { session: true },
+      include: {
+        session: {
+          include: {
+            user: {
+              select: { status: true },
+            },
+          },
+        },
+      },
     });
   }
 
@@ -114,7 +122,7 @@ export class SessionService {
     if (refreshToken.expiresAt <= now) return null;
     if (session.revokedAt !== null) return null;
     if (session.expiresAt <= now) return null;
-
+    if (session.user.status !== UserStatus.ACTIVE) return null;
     return { refreshToken, session };
   }
 
@@ -132,11 +140,22 @@ export class SessionService {
   async validateSessionById(sessionId: string, userId: string) {
     const session = await this.prisma.userSession.findUnique({
       where: { id: sessionId },
+      include: {
+        user: {
+          select: { status: true },
+        },
+      },
     });
 
     if (!session) return null;
-    if (session.userId !== userId || session.revokedAt !== null) return null;
+
+    if (session.userId !== userId) return null;
+
+    if (session.revokedAt !== null) return null;
+
     if (session.expiresAt <= new Date()) return null;
+
+    if (session.user.status !== UserStatus.ACTIVE) return null;
 
     return session;
   }
@@ -158,7 +177,15 @@ export class SessionService {
     return this.prisma.$transaction(async (tx) => {
       const oldToken = await tx.refreshToken.findUnique({
         where: { tokenHash: oldRefreshTokenHash },
-        include: { session: true },
+        include: {
+          session: {
+            include: {
+              user: {
+                select: { status: true },
+              },
+            },
+          },
+        },
       });
 
       if (!oldToken) {
@@ -181,7 +208,8 @@ export class SessionService {
       if (
         oldToken.expiresAt <= now ||
         session.revokedAt !== null ||
-        session.expiresAt <= now
+        session.expiresAt <= now ||
+        session.user.status !== UserStatus.ACTIVE
       ) {
         return { success: false as const, reused: false };
       }
@@ -193,7 +221,15 @@ export class SessionService {
           usedAt: null,
           expiresAt: { gt: now },
           session: {
-            is: { revokedAt: null, expiresAt: { gt: now } },
+            is: {
+              revokedAt: null,
+              expiresAt: { gt: now },
+              user: {
+                is: {
+                  status: UserStatus.ACTIVE,
+                },
+              },
+            },
           },
         },
         data: { usedAt: now },

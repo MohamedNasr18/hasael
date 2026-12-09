@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   Injectable,
   InternalServerErrorException,
@@ -29,15 +29,14 @@ export class UserProfileService {
   async getById(userId: string, activeRole: Role | null) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: SAFE_USER_SELECT,
+      select: {
+        ...SAFE_USER_SELECT,
+        roles: { select: { userId: true, role: true, assignedAt: true } },
+      },
     });
     if (!user) throw new NotFoundException('User not found');
 
-    return {
-      ...user,
-      roles: user.roles.map((userRole) => userRole.role),
-      activeRole,
-    };
+    return { ...user, activeRole };
   }
 
   async update(

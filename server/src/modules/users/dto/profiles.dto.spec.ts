@@ -50,7 +50,7 @@ const cases: DtoCase[] = [
 ];
 
 const check = (dto: new () => object, body: object) =>
-  validate(plainToInstance(dto as never, body));
+  validate(plainToInstance(dto, body));
 
 describe.each(cases)('$label profile DTO', (c) => {
   it('accepts an empty body (all fields optional)', async () => {
@@ -58,7 +58,7 @@ describe.each(cases)('$label profile DTO', (c) => {
   });
 
   it('accepts and trims the common string fields', async () => {
-    const instance = plainToInstance(c.dto as never, {
+    const instance = plainToInstance(c.dto, {
       bio: '  Hello  ',
       country: '  Egypt  ',
       city: '  Cairo  ',
@@ -101,7 +101,7 @@ describe.each(cases)('$label profile DTO', (c) => {
   }
 
   it('accepts an allowed array and trims its values', async () => {
-    const instance = plainToInstance(c.dto as never, {
+    const instance = plainToInstance(c.dto, {
       [c.arrayField]: c.validArray.map((value) => ` ${value} `),
     });
 
@@ -123,18 +123,19 @@ describe.each(cases)('$label profile DTO', (c) => {
     );
   });
 
-  if (c.yearField) {
+  const yearField = c.yearField;
+  if (yearField) {
     it('accepts years within range', async () => {
-      expect(await check(c.dto, { [c.yearField]: 5 })).toHaveLength(0);
+      expect(await check(c.dto, { [yearField]: 5 })).toHaveLength(0);
     });
 
     it('rejects years outside range', async () => {
-      expect(await check(c.dto, { [c.yearField]: -1 })).not.toHaveLength(0);
-      expect(await check(c.dto, { [c.yearField]: 81 })).not.toHaveLength(0);
+      expect(await check(c.dto, { [yearField]: -1 })).not.toHaveLength(0);
+      expect(await check(c.dto, { [yearField]: 81 })).not.toHaveLength(0);
     });
 
     it('rejects non-integer years', async () => {
-      expect(await check(c.dto, { [c.yearField]: 1.5 })).not.toHaveLength(0);
+      expect(await check(c.dto, { [yearField]: 1.5 })).not.toHaveLength(0);
     });
   }
 });
