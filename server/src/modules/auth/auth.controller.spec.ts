@@ -51,6 +51,7 @@ describe('AuthController', () => {
         role: 'FARM_OWNER',
       };
       const response = { cookie: vi.fn() };
+      const assignedAt = new Date('2026-12-01T00:00:00Z');
 
       vi.mocked(authService.register).mockResolvedValue({
         message: 'User registered successfully',
@@ -60,7 +61,7 @@ describe('AuthController', () => {
           id: 'user-1',
           fullName: 'Test User',
           email: 'test@example.com',
-          roles: [{ role: 'FARM_OWNER' }],
+          roles: [{ userId: 'user-1', role: 'FARM_OWNER', assignedAt }],
           activeRole: 'FARM_OWNER',
         },
       } as never);
@@ -74,12 +75,12 @@ describe('AuthController', () => {
       expect(response.cookie).toHaveBeenCalledWith(
         'accessToken',
         'access-token',
-        expect.any(Object),
+        { httpOnly: true, secure: false, sameSite: 'strict', path: '/', maxAge: 900_000 },
       );
       expect(response.cookie).toHaveBeenCalledWith(
         'refreshToken',
         'refresh-token',
-        expect.any(Object),
+        { httpOnly: true, secure: false, sameSite: 'strict', path: '/', maxAge: 604_800_000 },
       );
       expect(result).toEqual({
         message: 'User registered successfully',
@@ -87,10 +88,13 @@ describe('AuthController', () => {
           id: 'user-1',
           fullName: 'Test User',
           email: 'test@example.com',
-          roles: [{ role: 'FARM_OWNER' }],
+          roles: [{ userId: 'user-1', role: 'FARM_OWNER', assignedAt }],
           activeRole: 'FARM_OWNER',
         },
       });
+      expect(JSON.parse(JSON.stringify(result)).user.roles[0].assignedAt).toBe(
+        '2026-12-01T00:00:00.000Z',
+      );
     });
   });
 

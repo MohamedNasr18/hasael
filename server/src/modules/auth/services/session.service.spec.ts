@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SessionService } from './session.service.js';
 import { TokenService } from './token.service.js';
 import { PrismaService } from '../../../database/prisma.service.js';
-import { Role } from '../../../generated/prisma/enums.js';
+import { Role, UserStatus } from '../../../generated/prisma/enums.js';
 
 describe('SessionService', () => {
   let service: SessionService;
@@ -50,6 +50,9 @@ describe('SessionService', () => {
     activeRole: Role.FARM_OWNER,
     revokedAt: null,
     expiresAt: new Date(Date.now() + 60_000),
+    user: {
+      status: UserStatus.ACTIVE,
+    },
   };
 
   const validRefreshToken = {
@@ -62,7 +65,12 @@ describe('SessionService', () => {
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+
+    prisma.$transaction.mockImplementation(
+      async (callback: (transaction: typeof tx) => Promise<unknown>) =>
+        callback(tx),
+    );
 
     service = new SessionService(
       tokenService as unknown as TokenService,
@@ -167,7 +175,15 @@ describe('SessionService', () => {
         tokenHash: 'refresh-hash',
       },
       include: {
-        session: true,
+        session: {
+          include: {
+            user: {
+              select: {
+                status: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -299,6 +315,15 @@ describe('SessionService', () => {
 
     const result = await service.validateSessionById('session-id', 'user-id');
 
+    expect(prisma.userSession.findUnique).toHaveBeenCalledWith({
+      where: { id: 'session-id' },
+      include: {
+        user: {
+          select: { status: true },
+        },
+      },
+    });
+
     expect(result).toEqual(validSession);
   });
 
@@ -373,6 +398,11 @@ describe('SessionService', () => {
             revokedAt: null,
             expiresAt: {
               gt: expect.any(Date),
+            },
+            user: {
+              is: {
+                status: UserStatus.ACTIVE,
+              },
             },
           },
         },
@@ -490,5 +520,130 @@ describe('SessionService', () => {
       success: false,
       reused: true,
     });
+  });
+
+  it('should reject access token sessions belonging to suspended users', async () => {
+    prisma.userSession.findUnique.mockResolvedValue({
+      ...validSession,
+      user: {
+        status: UserStatus.SUSPENDED,
+      },
+    });
+
+    const result = await service.validateSessionById('session-id', 'user-id');
+
+    expect(result).toBeNull();
+  });
+
+  it('should reject refresh token sessions belonging to suspended users', async () => {
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      ...validRefreshToken,
+      session: {
+        ...validSession,
+        user: {
+          status: UserStatus.SUSPENDED,
+        },
+      },
+    });
+
+    const result = await service.validateSession('refresh-hash');
+
+    expect(result).toBeNull();
+  });
+
+  it('should reject refresh token rotation for suspended users', async () => {
+    tx.refreshToken.findUnique.mockResolvedValue({
+      ...validRefreshToken,
+      session: {
+        ...validSession,
+        user: {
+          status: UserStatus.SUSPENDED,
+        },
+      },
+    });
+
+    const result = await service.rotateRefreshToken(
+      'refresh-hash',
+      'new-refresh-hash',
+      new Date(Date.now() + 60_000),
+    );
+
+    expect(result).toEqual({
+      success: false,
+      reused: false,
+    });
+
+    expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    expect(tx.refreshToken.update).not.toHaveBeenCalled();
+  });
+
+  it('should reject rotation when the atomic claim fails without token reuse', async () => {
+    tx.refreshToken.findUnique
+      .mockResolvedValueOnce(validRefreshToken)
+      .mockResolvedValueOnce({
+        ...validRefreshToken,
+        session: {
+          ...validSession,
+          user: {
+            status: UserStatus.SUSPENDED,
+          },
+        },
+      });
+
+    tx.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await service.rotateRefreshToken(
+      'refresh-hash',
+      'new-refresh-hash',
+      new Date(Date.now() + 60_000),
+    );
+
+    expect(result).toEqual({
+      success: false,
+      reused: false,
+    });
+
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    expect(tx.refreshToken.update).not.toHaveBeenCalled();
+    expect(tx.userSession.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('should preserve refresh token reuse detection for suspended users', async () => {
+    tx.refreshToken.findUnique.mockResolvedValue({
+      ...validRefreshToken,
+      usedAt: new Date(),
+      session: {
+        ...validSession,
+        user: {
+          status: UserStatus.SUSPENDED,
+        },
+      },
+    });
+
+    tx.userSession.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.rotateRefreshToken(
+      'refresh-hash',
+      'new-refresh-hash',
+      new Date(Date.now() + 60_000),
+    );
+
+    expect(result).toEqual({
+      success: false,
+      reused: true,
+    });
+
+    expect(tx.userSession.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'session-id',
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: expect.any(Date),
+      },
+    });
+
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
   });
 });

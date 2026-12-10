@@ -1,9 +1,11 @@
+
 {
   "$schema": "https://json.schemastore.org/nest-cli",
   "collection": "@nestjs/schematics",
   "sourceRoot": "src",
   "compilerOptions": {
     "deleteOutDir": true,
+<<<<<<< HEAD
     "plugins": [
       {
         "name": "@nestjs/swagger",
@@ -12,6 +14,12 @@
           "introspectComments": true,
           "dtoFileNameSuffix": [".dto.ts"]
         }
+=======
+    "assets": [
+      {
+        "include": "modules/auth/assets/**/*",
+        "watchAssets": true
+>>>>>>> eb60d2c2cf81426260823f3c231dab6eae0203bb
       }
     ]
   }

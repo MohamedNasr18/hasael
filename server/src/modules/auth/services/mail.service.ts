@@ -2,6 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
+import { buildResetPasswordEmailTemplate } from '../templates/reset-password-email.template.js';
+
+import { parseDurationMs } from '../../../common/utils/duration.js';
 
 @Injectable()
 export class MailService {
@@ -45,26 +48,21 @@ export class MailService {
   }
 
   async sendPasswordResetEmail(to: string, resetUrl: string) {
-    if (this.logResetLinks) {
-      this.logger.log(`Password reset link for ${to}: ${resetUrl}`);
-    }
-
-    return this.transporter.sendMail({
-      from: this.from,
-      to,
-      subject: 'Reset your Hasael password',
-      text: [
-        'We received a request to reset your Hasael password.',
-        '',
-        `Reset it here: ${resetUrl}`,
-        '',
-        'This link expires in 1 hour. If you did not request this, ignore this email.',
-      ].join('\n'),
-      html: [
-        '<p>We received a request to reset your Hasael password.</p>',
-        `<p><a href="${resetUrl}">Reset your password</a></p>`,
-        '<p>This link expires in 1 hour. If you did not request this, ignore this email.</p>',
-      ].join(''),
-    });
+  if (this.logResetLinks) {
+    this.logger.log(`Password reset link for ${to}: ${resetUrl}`);
   }
+
+  const ttlMs = parseDurationMs(
+    this.configService.get<string>('PASSWORD_RESET_EXPIRES_IN'),
+    60 * 60 * 1000,
+  );
+
+  const template = buildResetPasswordEmailTemplate(resetUrl, ttlMs);
+
+  return this.transporter.sendMail({
+    from: this.from,
+    to,
+    ...template,
+  });
+}
 }
