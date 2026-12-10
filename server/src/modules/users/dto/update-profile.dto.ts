@@ -1,13 +1,8 @@
 import { Transform } from 'class-transformer';
 import { IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { trim } from '../../../common/transformers/trim.js';
 
-export const trim = ({ value }: { value: unknown }) =>
-  typeof value === 'string' ? value.trim() : value;
-
-export const trimArray = ({ value }: { value: unknown }) =>
-  Array.isArray(value)
-    ? value.map((item) => (typeof item === 'string' ? item.trim() : item))
-    : value;
+export { trim, trimArray } from '../../../common/transformers/trim.js';
 
 export abstract class UpdateProfileDto {
   @ValidateIf((_obj, value) => value !== undefined)

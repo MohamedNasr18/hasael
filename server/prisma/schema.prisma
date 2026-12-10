@@ -64,6 +64,49 @@ enum ServiceExpertise {
   OTHER
 }
 
+enum FarmType {
+  CROPS
+  LIVESTOCK
+  HORTICULTURE
+  GREENHOUSES
+  MIXED
+  OTHER
+}
+
+enum InvestmentStatus {
+  DRAFT
+  PENDING_REVIEW
+  OPEN
+  FULLY_SUBSCRIBED
+  CLOSED
+  CANCELLED
+}
+
+enum ReturnType {
+  CASH
+  CROPS
+  MIXED
+}
+
+enum ReturnBasis {
+  PROFIT_SHARE
+}
+
+enum PayoutFrequency {
+  MONTHLY
+  QUARTERLY
+  SEMI_ANNUAL
+  ANNUAL
+  AT_HARVEST
+  AT_MATURITY
+}
+
+enum YieldUnit {
+  KG
+  TON
+  QUINTAL
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   fullName        String
@@ -81,6 +124,8 @@ model User {
   investorProfile        InvestorProfile?
   farmOwnerProfile       FarmOwnerProfile?
   serviceProviderProfile ServiceProviderProfile?
+  farms                  Farm[]
+  reviewedOpportunities  InvestmentOpportunity[] @relation("OpportunityReviewer")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -210,4 +255,88 @@ model PasswordResetToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("password_reset_tokens")
+}
+
+model Farm {
+  id     String @id @default(uuid()) @db.Uuid
+  ownerId String @db.Uuid
+
+  name           String
+  /// Lower-cased, trimmed `name` used for per-owner case-insensitive
+  /// uniqueness. Cleared on soft delete so the owner can reuse the name.
+  nameKey        String?
+  description    String?
+  country        String?
+  city           String?
+  address        String?
+  sizeInHectares Decimal?  @db.Decimal(10, 2)
+  farmType       FarmType
+  images         String[]  @default([])
+
+  /// Soft delete: a deleted farm is hidden from reads but kept in the database.
+  deletedAt DateTime?
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  investmentOpportunities InvestmentOpportunity[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([ownerId, nameKey])
+  @@index([deletedAt])
+  @@index([farmType])
+  @@map("farms")
+}
+
+model InvestmentOpportunity {
+  id     String @id @default(uuid()) @db.Uuid
+  farmId String @db.Uuid
+
+  title       String
+  description String?
+  status      InvestmentStatus @default(DRAFT)
+  currency    String           @default("EGP") @db.VarChar(3)
+
+  landValue          Decimal   @db.Decimal(15, 2)
+  valuationDate      DateTime?
+  totalUnits         Int
+  unitPrice          Decimal   @db.Decimal(15, 2)
+  minUnitsPerInvestor Int      @default(1)
+  maxUnitsPerInvestor Int?
+  committedUnits     Int       @default(0)
+  minFundingTarget   Decimal?  @db.Decimal(15, 2)
+
+  returnType            ReturnType
+  returnBasis           ReturnBasis?
+  profitSharePercentage Decimal?       @db.Decimal(5, 2)
+  payoutFrequency       PayoutFrequency?
+  cropName              String?
+  expectedYieldPerUnit  Decimal?       @db.Decimal(12, 2)
+  yieldUnit             YieldUnit?
+  harvestSeason         String?
+  returnNotes           String?
+
+  investmentDeadline  DateTime?
+  startDate           DateTime?
+  endDate             DateTime?
+  expectedHarvestDate DateTime?
+
+  termsAndConditions String?
+
+  reviewedById   String?   @db.Uuid
+  reviewedAt     DateTime?
+  rejectionReason String?
+  publishedAt    DateTime?
+  closedAt       DateTime?
+
+  farm       Farm  @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("OpportunityReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmId])
+  @@index([status])
+  @@map("investment_opportunities")
 }
