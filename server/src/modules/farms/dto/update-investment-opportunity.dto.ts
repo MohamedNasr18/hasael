@@ -24,11 +24,6 @@ import {
   POSITIVE_DECIMAL_PATTERN,
 } from './investment-opportunity-validation.js';
 
-/**
- * Partial update. Which fields are actually accepted depends on the current
- * status: DRAFT accepts everything, OPEN accepts only `description` and
- * `termsAndConditions` (enforced in the service).
- */
 export class UpdateInvestmentOpportunityDto {
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)

@@ -7,10 +7,6 @@ const UNIT_MS: Record<string, number> = {
   w: 604_800_000,
 };
 
-/**
- * Parses a duration such as "15m", "7d", "1h" or a number of seconds into
- * milliseconds. Returns the fallback for missing or invalid values.
- */
 export function parseDurationMs(
   value: string | number | undefined | null,
   fallbackMs: number,

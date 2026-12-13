@@ -1,6 +1,3 @@
-/**
- * Shared class-transformer helpers used by request DTOs.
- */
 export const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 

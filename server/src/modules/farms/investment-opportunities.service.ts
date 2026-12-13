@@ -21,17 +21,12 @@ import { QueryInvestmentOpportunitiesDto } from './dto/query-investment-opportun
 import { RejectInvestmentOpportunityDto } from './dto/reject-investment-opportunity.dto.js';
 import { UpdateInvestmentOpportunityDto } from './dto/update-investment-opportunity.dto.js';
 
-/** Statuses any authenticated user may read. */
 const PUBLIC_STATUSES: InvestmentStatus[] = [
   InvestmentStatus.OPEN,
   InvestmentStatus.FULLY_SUBSCRIBED,
   InvestmentStatus.CLOSED,
 ];
 
-/**
- * The single source of truth for lifecycle changes. Every transition method
- * calls `assertTransition`, so an invalid move always fails the same way.
- */
 const ALLOWED_TRANSITIONS: Record<InvestmentStatus, InvestmentStatus[]> = {
   [InvestmentStatus.DRAFT]: [
     InvestmentStatus.PENDING_REVIEW,
@@ -54,7 +49,6 @@ const ALLOWED_TRANSITIONS: Record<InvestmentStatus, InvestmentStatus[]> = {
   [InvestmentStatus.CANCELLED]: [],
 };
 
-/** Fields that stay editable while the round is OPEN. */
 const OPEN_EDITABLE_FIELDS = ['description', 'termsAndConditions'] as const;
 
 const OPPORTUNITY_INCLUDE = {
@@ -112,7 +106,6 @@ interface OpportunityWithFarm {
   };
 }
 
-/** API money/percentage values are always decimal strings. */
 function decimalString(value: Prisma.Decimal | null): string | null {
   return value === null || value === undefined
     ? null
@@ -164,7 +157,6 @@ function toOpportunityResponse(opportunity: OpportunityWithFarm) {
     rejectionReason: opportunity.rejectionReason,
     publishedAt: opportunity.publishedAt,
     closedAt: opportunity.closedAt,
-    // Derived, never stored.
     fundingTarget: unitPrice.mul(opportunity.totalUnits).toFixed(2),
     minInvestmentAmount: unitPrice
       .mul(opportunity.minUnitsPerInvestor)
@@ -175,12 +167,6 @@ function toOpportunityResponse(opportunity: OpportunityWithFarm) {
   };
 }
 
-/**
- * Investment rounds on a farm.
- *
- * Route guards handle role access (FARM_OWNER / ADMIN); this service adds farm
- * ownership, status transitions, visibility and submit-time validation.
- */
 @Injectable()
 export class InvestmentOpportunitiesService {
   constructor(

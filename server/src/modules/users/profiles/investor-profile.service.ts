@@ -8,23 +8,12 @@ import {
 import { UpdateInvestorProfileDto } from '../dto/update-investor-profile.dto.js';
 import { missingProfileFields } from './profile-completion.js';
 
-/** Required before the investor profile can be marked complete. */
 const REQUIRED_FIELDS = [
   'investmentExperience',
   'agriculturalInterests',
   'investmentGoals',
 ] as const;
 
-/**
- * Manages the investor-specific profile of a user.
- *
- * Route authorization (the INVESTOR role must be assigned) lives in
- * `ProfilesController` via `@Roles(Role.INVESTOR)` + `RolesGuard`.
- *
- * Profiles are provisioned at registration/role assignment. Reading a profile
- * that is still missing (e.g. data created before this feature) returns an
- * empty default marked `initialized: false` instead of a 404.
- */
 @Injectable()
 export class InvestorProfileService {
   constructor(private readonly prisma: PrismaService) {}

@@ -9,8 +9,6 @@ import { PrismaService } from '../../../database/prisma.service.js';
 import type { Role } from '../../../generated/prisma/enums.js';
 import { UpdateUserDto } from '../dto/update-user.dto.js';
 
-// Only these fields are ever returned to clients.
-// `password` is intentionally NOT selected.
 export const SAFE_USER_SELECT = {
   id: true,
   email: true,

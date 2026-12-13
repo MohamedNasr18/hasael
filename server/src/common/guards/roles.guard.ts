@@ -15,15 +15,6 @@ interface RequestWithUser {
   };
 }
 
-/**
- * Enforces `@Roles(...)` metadata against the roles ASSIGNED to the user.
- *
- * This deliberately does not read the session's `activeRole`: switching the
- * active role must never grant access the user does not already own.
- *
- * This is a route-level authorization check and must run after the
- * authentication guard, so `request.user.userId` is available.
- */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(

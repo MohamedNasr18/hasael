@@ -42,7 +42,6 @@ async function bootstrap() {
 
   app.useGlobalFilters(new PrismaExceptionFilter());
 
-  // Interactive API docs. Disabled in production so the schema is not public.
   if (!isProduction) {
     const swaggerConfig = new DocumentBuilder()
       .setTitle('Hasael API')

@@ -82,6 +82,16 @@ enum InvestmentStatus {
   CANCELLED
 }
 
+/// Lifecycle of a single investor subscription. `InvestmentStatus` is already
+/// taken by the opportunity lifecycle, so this one is named `InvestmentState`.
+enum InvestmentState {
+  PENDING_PAYMENT
+  CONFIRMED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+}
+
 enum ReturnType {
   CASH
   CROPS
@@ -126,6 +136,7 @@ model User {
   serviceProviderProfile ServiceProviderProfile?
   farms                  Farm[]
   reviewedOpportunities  InvestmentOpportunity[] @relation("OpportunityReviewer")
+  investments            Investment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -333,10 +344,42 @@ model InvestmentOpportunity {
   farm       Farm  @relation(fields: [farmId], references: [id], onDelete: Cascade)
   reviewedBy User? @relation("OpportunityReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
 
+  investments Investment[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([farmId])
   @@index([status])
   @@map("investment_opportunities")
+}
+
+/// An investor's subscription to (a reservation of units in) an opportunity.
+model Investment {
+  id            String @id @default(uuid()) @db.Uuid
+  opportunityId String @db.Uuid
+  investorId    String @db.Uuid
+
+  units Int
+  /// Price captured at purchase time; later opportunity edits never change it.
+  unitPriceSnapshot Decimal @db.Decimal(15, 2)
+  /// Computed server-side as units * unitPriceSnapshot.
+  amount            Decimal @db.Decimal(15, 2)
+  status            InvestmentState @default(PENDING_PAYMENT)
+
+  /// When an unpaid reservation expires. Cleared once it is no longer pending.
+  reservedUntil DateTime?
+  paidAt        DateTime?
+  cancelledAt   DateTime?
+  refundedAt    DateTime?
+
+  opportunity InvestmentOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  investor    User                  @relation(fields: [investorId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([opportunityId, status])
+  @@index([investorId])
+  @@map("investments")
 }

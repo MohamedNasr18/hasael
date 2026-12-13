@@ -24,10 +24,6 @@ import { RejectInvestmentOpportunityDto } from './dto/reject-investment-opportun
 import { UpdateInvestmentOpportunityDto } from './dto/update-investment-opportunity.dto.js';
 import { InvestmentOpportunitiesService } from './investment-opportunities.service.js';
 
-/**
- * Routes are declared with their full paths so the nested farm routes and the
- * top-level review routes can share one controller.
- */
 @ApiTags('Investment Opportunities')
 @ApiCookieAuth('accessToken')
 @Controller()

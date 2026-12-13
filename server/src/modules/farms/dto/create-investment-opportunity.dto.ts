@@ -24,18 +24,7 @@ import {
   POSITIVE_DECIMAL_PATTERN,
 } from './investment-opportunity-validation.js';
 
-/**
- * Creates an investment round on a farm. It always starts as DRAFT, so only
- * the structural/financial baseline is required. Conditional return terms and
- * date consistency are validated later by the submit endpoint.
- *
- * All money and percentage fields are decimal STRINGS.
- */
 export class CreateInvestmentOpportunityDto {
-  /**
-   * Human-readable round title.
-   * @example "Series A - Wheat Expansion"
-   */
   @Transform(trim)
   @IsString()
   @MinLength(1)
@@ -53,10 +42,6 @@ export class CreateInvestmentOpportunityDto {
   @IsIn(['EGP'])
   currency?: string;
 
-  /**
-   * Total value of the land in EGP.
-   * @example "2500000.00"
-   */
   @Transform(trim)
   @IsString()
   @MaxLength(16)
@@ -68,29 +53,17 @@ export class CreateInvestmentOpportunityDto {
   @IsDate()
   valuationDate?: Date;
 
-  /**
-   * Number of equal financial shares offered.
-   * @example 1000
-   */
   @Type(() => Number)
   @IsInt()
   @Min(1)
   totalUnits!: number;
 
-  /**
-   * Price of one unit in EGP.
-   * @example "2500.00"
-   */
   @Transform(trim)
   @IsString()
   @MaxLength(16)
   @Matches(POSITIVE_DECIMAL_PATTERN)
   unitPrice!: string;
 
-  /**
-   * Minimum units a single investor must buy.
-   * @example 1
-   */
   @ValidateIf((_obj, value) => value !== undefined)
   @Type(() => Number)
   @IsInt()
@@ -110,10 +83,6 @@ export class CreateInvestmentOpportunityDto {
   @Matches(NON_NEGATIVE_DECIMAL_PATTERN)
   minFundingTarget?: string;
 
-  /**
-   * CASH, CROPS or MIXED.
-   * @example "CASH"
-   */
   @IsEnum(ReturnType)
   returnType!: ReturnType;
 
@@ -121,10 +90,6 @@ export class CreateInvestmentOpportunityDto {
   @IsEnum(ReturnBasis)
   returnBasis?: ReturnBasis;
 
-  /**
-   * Share of profit paid to investors, as a percentage.
-   * @example "20.00"
-   */
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
   @IsString()
@@ -136,10 +101,6 @@ export class CreateInvestmentOpportunityDto {
   @IsEnum(PayoutFrequency)
   payoutFrequency?: PayoutFrequency;
 
-  /**
-   * Crop name, required when the return includes crops.
-   * @example "Wheat"
-   */
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
   @IsString()
@@ -147,10 +108,6 @@ export class CreateInvestmentOpportunityDto {
   @MaxLength(100)
   cropName?: string;
 
-  /**
-   * Expected yield per unit, required when the return includes crops.
-   * @example "1.50"
-   */
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
   @IsString()

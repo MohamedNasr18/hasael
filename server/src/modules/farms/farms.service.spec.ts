@@ -23,7 +23,6 @@ const storedFarm = (overrides: Record<string, unknown> = {}) => ({
   country: 'Egypt',
   city: 'Cairo',
   address: null,
-  // Decimal-like value, as returned by Prisma for DECIMAL columns.
   sizeInHectares: { valueOf: () => '12.5' },
   farmType: FarmType.CROPS,
   images: [],

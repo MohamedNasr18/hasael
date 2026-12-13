@@ -14,16 +14,8 @@ import {
 import { FarmType } from '../../../generated/prisma/enums.js';
 import { trim, trimArray } from '../../../common/transformers/trim.js';
 
-/** Upper bound allowed by the DECIMAL(10, 2) database column. */
 const MAX_SIZE_IN_HECTARES = 99_999_999.99;
 
-/**
- * Creates a farm owned by the authenticated user.
- *
- * `name` and `farmType` are required; every other field is optional. `null`
- * is rejected for optional strings so clients clear a value by omission rules
- * staying identical to the profile DTOs.
- */
 export class CreateFarmDto {
   @Transform(trim)
   @IsString()

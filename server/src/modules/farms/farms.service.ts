@@ -45,18 +45,10 @@ interface FarmWithOwner {
   };
 }
 
-/**
- * Case-insensitive uniqueness key for a farm name. `name` keeps the casing the
- * owner typed; `nameKey` is what the `(ownerId, nameKey)` unique index compares.
- */
 function normalizeFarmName(name: string) {
   return name.trim().toLowerCase();
 }
 
-/**
- * Prisma raises P2002 for the `(ownerId, nameKey)` unique index. Translate it
- * to a clear 409 instead of the generic filter message.
- */
 function isUniqueNameError(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -66,11 +58,6 @@ function isUniqueNameError(error: unknown): boolean {
   );
 }
 
-/**
- * Shapes the public farm response. `nameKey` is an internal uniqueness key and
- * must never be exposed. `sizeInHectares` is a Prisma `Decimal`, which would
- * otherwise serialize as a string.
- */
 function toFarmResponse(farm: FarmWithOwner) {
   return {
     id: farm.id,
@@ -93,13 +80,6 @@ function toFarmResponse(farm: FarmWithOwner) {
   };
 }
 
-/**
- * Farm CRUD.
- *
- * Route-level guards restrict writes to FARM_OWNER and ADMIN. This service
- * adds the ownership layer: a farm owner may only manage their own farms,
- * while an ADMIN may manage any farm.
- */
 @Injectable()
 export class FarmsService {
   constructor(
@@ -233,10 +213,6 @@ export class FarmsService {
     return { id, message: 'Farm deleted successfully' };
   }
 
-  /**
-   * Loads a live (not soft-deleted) farm and verifies the caller may manage it.
-   * The owner always may; anyone else must have the ADMIN role assigned.
-   */
   private async getManageableFarm(userId: string, id: string) {
     const farm = await this.prisma.farm.findFirst({
       where: { id, deletedAt: null },

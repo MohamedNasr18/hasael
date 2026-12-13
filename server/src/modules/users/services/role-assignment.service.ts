@@ -25,8 +25,6 @@ export class RoleAssignmentService {
                     data: { userId, role },
                 });
 
-                // The role and its profile are created together, so a role
-                // never exists without its profile. Safe to call repeatedly.
                 await ensureRoleProfile(tx, userId, role);
 
                 return userRole;

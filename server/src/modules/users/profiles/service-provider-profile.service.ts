@@ -4,7 +4,6 @@ import { Role, ServiceExpertise } from '../../../generated/prisma/enums.js';
 import { UpdateServiceProviderProfileDto } from '../dto/update-service-provider-profile.dto.js';
 import { missingProfileFields } from './profile-completion.js';
 
-/** Required before the service provider profile can be marked complete. */
 const REQUIRED_FIELDS = [
   'yearsOfExperience',
   'areasOfExpertise',
@@ -12,16 +11,6 @@ const REQUIRED_FIELDS = [
   'businessName',
 ] as const;
 
-/**
- * Manages the service-provider-specific profile of a user.
- *
- * Route authorization (the SERVICE_PROVIDER role must be assigned) lives in
- * `ProfilesController` via `@Roles(Role.SERVICE_PROVIDER)` + `RolesGuard`.
- *
- * Profiles are provisioned at registration/role assignment. Reading a profile
- * that is still missing (e.g. data created before this feature) returns an
- * empty default marked `initialized: false` instead of a 404.
- */
 @Injectable()
 export class ServiceProviderProfileService {
   constructor(private readonly prisma: PrismaService) {}

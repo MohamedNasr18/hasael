@@ -16,12 +16,6 @@ import { trim } from '../../../common/transformers/trim.js';
 export const DEFAULT_FARMS_PAGE_SIZE = 20;
 export const MAX_FARMS_PAGE_SIZE = 100;
 
-/**
- * Query parameters for `GET /farms`.
- *
- * All farms are visible to any authenticated user; `ownerId` narrows the list
- * to a single owner (for example, the current user's own farms).
- */
 export class QueryFarmsDto {
   @Type(() => Number)
   @IsInt()

@@ -14,7 +14,6 @@ import {
 import { AgriculturalExpertise } from '../../../generated/prisma/enums.js';
 import { trim, trimArray, UpdateProfileDto } from './update-profile.dto.js';
 
-// Partial updates for the farm owner profile. Fields about the person only.
 export class UpdateFarmOwnerProfileDto extends UpdateProfileDto {
   @ValidateIf((_obj, value) => value !== undefined)
   @IsInt()

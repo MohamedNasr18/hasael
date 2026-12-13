@@ -14,13 +14,8 @@ import {
 import { FarmType } from '../../../generated/prisma/enums.js';
 import { trim, trimArray } from '../../../common/transformers/trim.js';
 
-/** Upper bound allowed by the DECIMAL(10, 2) database column. */
 const MAX_SIZE_IN_HECTARES = 99_999_999.99;
 
-/**
- * Partial farm update. Every field is optional; omitted fields are unchanged.
- * `null` is rejected so a client can never accidentally blank a column.
- */
 export class UpdateFarmDto {
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
