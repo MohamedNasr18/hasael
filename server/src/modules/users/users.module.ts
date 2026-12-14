@@ -22,6 +22,6 @@ import { RolesGuard } from "../../common/guards/roles.guard.js";
         ServiceProviderProfileService,
         RolesGuard,
     ],
-    exports: [UserRolesService]
+    exports: [UserRolesService, ServiceProviderProfileService]
 })
 export class UserModule { }

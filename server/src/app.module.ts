@@ -11,6 +11,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { UserModule } from './modules/users/users.module.js';
 import { FarmsModule } from './modules/farms/farms.module.js';
 import { InvestmentsModule } from './modules/investments/investments.module.js';
+import { ServicesModule } from './modules/services/services.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -41,6 +42,7 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
     UserModule,
     FarmsModule,
     InvestmentsModule,
+    ServicesModule,
   ],
   controllers: [AppController],
   providers: [

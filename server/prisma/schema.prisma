@@ -117,6 +117,43 @@ enum YieldUnit {
   QUINTAL
 }
 
+enum ServiceListingCategory {
+  IRRIGATION
+  HARVESTING
+  EQUIPMENT_RENTAL
+  AGRONOMY_CONSULTING
+  SOIL_TESTING
+  PEST_CONTROL
+  TRANSPORT
+  STORAGE
+  OTHER
+}
+
+enum ServicePricingModel {
+  FIXED
+  PER_HOUR
+  PER_DAY
+  PER_HECTARE
+  QUOTE
+}
+
+enum ServiceListingStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum ServiceRequestStatus {
+  REQUESTED
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  IN_PROGRESS
+  COMPLETED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   fullName        String
@@ -137,6 +174,10 @@ model User {
   farms                  Farm[]
   reviewedOpportunities  InvestmentOpportunity[] @relation("OpportunityReviewer")
   investments            Investment[]
+  serviceListings        ServiceListing[]        @relation("ServiceListingProvider")
+  reviewedServiceListings ServiceListing[]       @relation("ServiceListingReviewer")
+  serviceRequests        ServiceRequest[]        @relation("ServiceRequestRequester")
+  receivedServiceRequests ServiceRequest[]       @relation("ServiceRequestProvider")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -290,6 +331,7 @@ model Farm {
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   investmentOpportunities InvestmentOpportunity[]
+  serviceRequests         ServiceRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -382,4 +424,83 @@ model Investment {
   @@index([opportunityId, status])
   @@index([investorId])
   @@map("investments")
+}
+
+/// A service a provider offers. Individual offerings live here, not on the
+/// provider's profile. `category` and `pricingModel` are optional so a draft
+/// can be saved incomplete; both are required by the time it is submitted.
+model ServiceListing {
+  id String @id @default(uuid()) @db.Uuid
+
+  providerId String @db.Uuid
+
+  title       String
+  description String?
+  category    ServiceListingCategory?
+  pricingModel ServicePricingModel?
+  /// Null only when `pricingModel` is QUOTE.
+  price       Decimal?               @db.Decimal(15, 2)
+  currency    String                 @default("EGP") @db.VarChar(3)
+  /// Governorates this listing serves.
+  coverageAreas String[]             @default([])
+  status      ServiceListingStatus   @default(DRAFT)
+
+  reviewedById    String?   @db.Uuid
+  reviewedAt      DateTime?
+  rejectionReason String?
+  publishedAt     DateTime?
+
+  provider User  @relation("ServiceListingProvider", fields: [providerId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("ServiceListingReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  requests ServiceRequest[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([providerId])
+  @@index([status, category])
+  @@map("service_listings")
+}
+
+/// A farm owner asking a provider for one of their services on one of their
+/// farms. The price and pricing model are snapshotted at request time, so a
+/// later listing edit never changes an existing request.
+model ServiceRequest {
+  id String @id @default(uuid()) @db.Uuid
+
+  listingId   String @db.Uuid
+  farmId      String @db.Uuid
+  requesterId String @db.Uuid
+  /// Denormalized from the listing.
+  providerId  String @db.Uuid
+
+  message            String?
+  preferredStartDate DateTime?
+  /// Hours, days or hectares, depending on the pricing model.
+  quantity           Decimal? @db.Decimal(12, 2)
+  /// Captured at request time; later listing edits never change it.
+  priceSnapshot      Decimal? @db.Decimal(15, 2)
+  pricingModelSnapshot ServicePricingModel
+  /// Computed server-side as priceSnapshot * quantity; null for QUOTE.
+  estimatedTotal     Decimal? @db.Decimal(15, 2)
+
+  status          ServiceRequestStatus @default(REQUESTED)
+  rejectionReason String?
+  respondedAt     DateTime?
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+
+  listing   ServiceListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  farm      Farm           @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  requester User           @relation("ServiceRequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  provider  User           @relation("ServiceRequestProvider", fields: [providerId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([listingId, status])
+  @@index([requesterId])
+  @@index([providerId, status])
+  @@map("service_requests")
 }
