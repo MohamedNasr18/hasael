@@ -1,5 +1,3 @@
-/// Egyptian governorates a service listing can cover. Stored as a String[] on
-/// the listing and validated against this list.
 export const SERVICE_COVERAGE_AREAS: string[] = [
   'ALEXANDRIA',
   'ASWAN',

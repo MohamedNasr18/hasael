@@ -13,6 +13,7 @@ import {
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { parseDurationMs } from '../../common/utils/duration.js';
+import { decimalString } from '../../common/utils/decimal.js';
 import { QueryInvestmentsDto } from './dto/query-investments.dto.js';
 import { ReserveInvestmentDto } from './dto/reserve-investment.dto.js';
 
@@ -59,10 +60,6 @@ interface InvestmentWithRelations {
     status: InvestmentStatus;
     currency: string;
   };
-}
-
-function decimalString(value: Prisma.Decimal): string {
-  return new Prisma.Decimal(value).toFixed(2);
 }
 
 function toInvestmentResponse(investment: InvestmentWithRelations) {
@@ -141,9 +138,6 @@ export class InvestmentsService {
       }
 
       if (opportunity.maxUnitsPerInvestor !== null) {
-        // Count confirmed units plus reservations that are still live. An
-        // expired-but-unswept reservation no longer blocks the investor; its
-        // committed units are still released by the sweeper.
         const now = new Date();
         const held = await tx.investment.aggregate({
           where: {
@@ -168,8 +162,8 @@ export class InvestmentsService {
         }
       }
 
-      // Atomic reservation: only succeeds while the round is OPEN and has room.
-      const reserved = await tx.$executeRaw`UPDATE "investment_opportunities" SET "committedUnits" = "committedUnits" + ${units}::int WHERE "id" = ${opportunityId}::uuid AND "status" = 'OPEN' AND "committedUnits" + ${units}::int <= "totalUnits"`;
+      const reserved =
+        await tx.$executeRaw`UPDATE "investment_opportunities" SET "committedUnits" = "committedUnits" + ${units}::int WHERE "id" = ${opportunityId}::uuid AND "status" = 'OPEN' AND "committedUnits" + ${units}::int <= "totalUnits"`;
 
       if (reserved === 0) {
         throw new ConflictException(
@@ -208,7 +202,6 @@ export class InvestmentsService {
     });
   }
 
-  /** Cancels the investor's own reservation while it is still unpaid. */
   async cancel(investorId: string, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const investment = await tx.investment.findFirst({
@@ -253,13 +246,6 @@ export class InvestmentsService {
     });
   }
 
-  /**
-   * Internal payment step, reserved for the future payment webhook. Never
-   * exposed on a route.
-   *
-   * Confirms a pending reservation, is idempotent, and refuses reservations
-   * that already expired or were cancelled.
-   */
   async markPaid(investmentId: string) {
     const investment = await this.prisma.investment.findUnique({
       where: { id: investmentId },
@@ -334,7 +320,6 @@ export class InvestmentsService {
     return toInvestmentResponse(investment);
   }
 
-  /** Investors of one opportunity, for the farm owner who owns it. */
   async listForOpportunity(
     ownerId: string,
     opportunityId: string,
@@ -346,7 +331,6 @@ export class InvestmentsService {
     });
 
     if (!opportunity || opportunity.farm.ownerId !== ownerId) {
-      // Hide the round instead of revealing that it exists.
       throw new NotFoundException('Investment opportunity not found');
     }
 
@@ -357,12 +341,6 @@ export class InvestmentsService {
     return this.findPage({}, query);
   }
 
-  /**
-   * Expires overdue unpaid reservations and releases their units.
-   *
-   * Idempotent and safe when two runs overlap: each reservation is claimed by
-   * a conditional status update, so only one run ever releases its units.
-   */
   async expireReservations(now = new Date()) {
     const candidates = await this.prisma.investment.findMany({
       where: {
@@ -397,15 +375,6 @@ export class InvestmentsService {
     return { expired };
   }
 
-  /**
-   * Settles live rounds whose investment deadline has passed.
-   *
-   * A round whose confirmed funding fell short of its target is CANCELLED and
-   * its CONFIRMED investments are REFUNDED (units released); otherwise it is
-   * CLOSED. Idempotent: the status transition is claimed conditionally, so a
-   * second run never refunds twice. No money actually moves here - that hooks
-   * in where the refunds are marked.
-   */
   async settleDueRounds(now = new Date()) {
     const due = await this.prisma.investmentOpportunity.findMany({
       where: {
@@ -427,8 +396,7 @@ export class InvestmentsService {
           },
           _sum: { amount: true },
         });
-        const confirmedAmount =
-          funding._sum.amount ?? new Prisma.Decimal(0);
+        const confirmedAmount = funding._sum.amount ?? new Prisma.Decimal(0);
         const target = opportunity.minFundingTarget;
         const failed = target !== null && confirmedAmount.lt(target);
 
@@ -509,10 +477,6 @@ export class InvestmentsService {
     };
   }
 
-  /**
-   * Gives back committed units and re-opens a FULLY_SUBSCRIBED round when it is
-   * still before its deadline and no other round on the farm is open.
-   */
   private async releaseUnits(
     tx: Prisma.TransactionClient,
     opportunityId: string,
@@ -525,7 +489,10 @@ export class InvestmentsService {
       select: { farmId: true, status: true, investmentDeadline: true },
     });
 
-    if (!opportunity || opportunity.status !== InvestmentStatus.FULLY_SUBSCRIBED) {
+    if (
+      !opportunity ||
+      opportunity.status !== InvestmentStatus.FULLY_SUBSCRIBED
+    ) {
       return;
     }
 

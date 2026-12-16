@@ -14,14 +14,6 @@ import {
 import { ServiceRequestsService } from '../../src/modules/services/service-requests.service.js';
 import { UserRolesService } from '../../src/modules/users/services/user-roles.service.js';
 
-/**
- * Real-database concurrency check for the service request lifecycle.
- *
- * The unit suite simulates the atomic UPDATE; this one races an accept (the
- * provider) against a cancel (the farm owner) on the same REQUESTED request to
- * prove that the conditional statement itself is what keeps the final state
- * consistent, so a double click cannot both accept and cancel.
- */
 describe('Service request transition concurrency (e2e)', () => {
   const prisma = new PrismaService();
   const service = new ServiceRequestsService(
@@ -117,12 +109,9 @@ describe('Service request transition concurrency (e2e)', () => {
       service.cancel(ownerId, requestId),
     ]);
 
-    const fulfilled = results.filter(
-      (result) => result.status === 'fulfilled',
-    );
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
     const rejected = results.filter(
-      (result): result is PromiseRejectedResult =>
-        result.status === 'rejected',
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
     );
 
     expect(fulfilled).toHaveLength(1);

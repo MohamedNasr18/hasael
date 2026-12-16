@@ -28,6 +28,8 @@ const STATUS_BY_CODE: Record<number, { status: number; message: string }> = {
   },
 };
 
+const CHECK_VIOLATION_CODES = new Set(['P2004', '23514']);
+
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(PrismaExceptionFilter.name);
@@ -47,6 +49,9 @@ export class PrismaExceptionFilter implements ExceptionFilter {
           ? target
           : 'field';
       message = `A record with this ${fields} already exists`;
+    } else if (CHECK_VIOLATION_CODES.has(exception.code)) {
+      status = HttpStatus.BAD_REQUEST;
+      message = 'A provided value violates a database constraint';
     } else {
       const mapped = STATUS_BY_CODE[Number(exception.code.slice(1))];
       if (mapped) {

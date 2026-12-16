@@ -13,13 +13,6 @@ import {
 } from '../../src/generated/prisma/enums.js';
 import { InvestmentsService } from '../../src/modules/investments/investments.service.js';
 
-/**
- * Real-database concurrency check for unit reservation.
- *
- * The unit suite simulates the atomic UPDATE; this one runs overlapping
- * reservations against PostgreSQL to prove that the conditional statement
- * itself (not application-level locking) is what prevents overselling.
- */
 describe('Investment reservation concurrency (e2e)', () => {
   const TOTAL_UNITS = 10;
   const ATTEMPTS = 14;
@@ -102,7 +95,9 @@ describe('Investment reservation concurrency (e2e)', () => {
       where: { id: opportunityId },
     });
     await prisma.farm.deleteMany({ where: { id: farmId } });
-    await prisma.user.deleteMany({ where: { id: { in: [ownerId, ...investorIds] } } });
+    await prisma.user.deleteMany({
+      where: { id: { in: [ownerId, ...investorIds] } },
+    });
     await prisma.$disconnect();
   });
 
@@ -115,8 +110,7 @@ describe('Investment reservation concurrency (e2e)', () => {
 
     const fulfilled = results.filter((result) => result.status === 'fulfilled');
     const rejected = results.filter(
-      (result): result is PromiseRejectedResult =>
-        result.status === 'rejected',
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
     );
 
     expect(fulfilled).toHaveLength(TOTAL_UNITS);

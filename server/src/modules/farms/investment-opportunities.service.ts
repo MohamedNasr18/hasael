@@ -15,6 +15,7 @@ import {
   YieldUnit,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { decimalString } from '../../common/utils/decimal.js';
 import { UserRolesService } from '../users/services/user-roles.service.js';
 import { CreateInvestmentOpportunityDto } from './dto/create-investment-opportunity.dto.js';
 import { QueryInvestmentOpportunitiesDto } from './dto/query-investment-opportunities.dto.js';
@@ -104,12 +105,6 @@ interface OpportunityWithFarm {
     name: string;
     deletedAt: Date | null;
   };
-}
-
-function decimalString(value: Prisma.Decimal | null): string | null {
-  return value === null || value === undefined
-    ? null
-    : new Prisma.Decimal(value).toFixed(2);
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -489,7 +484,7 @@ export class InvestmentOpportunitiesService {
     if (opportunity.farm.ownerId === userId) return;
 
     const isAdmin = await this.userRoles.hasRole(userId, Role.ADMIN);
-    // Hide non-public rounds instead of revealing that they exist.
+
     if (!isAdmin) {
       throw new NotFoundException('Investment opportunity not found');
     }
@@ -558,10 +553,6 @@ export class InvestmentOpportunitiesService {
     }
   }
 
-  /**
-   * Mirrors the database CHECK constraint so an impossible unit split is a
-   * 400 instead of a raw constraint error.
-   */
   private assertUnitRange(totalUnits: number, minUnitsPerInvestor: number) {
     if (minUnitsPerInvestor > totalUnits) {
       throw new BadRequestException(
@@ -570,10 +561,6 @@ export class InvestmentOpportunitiesService {
     }
   }
 
-  /**
-   * Full validation, run only when a draft is submitted for review (and again
-   * on approval as a safety net).
-   */
   private assertReadyForReview(opportunity: OpportunityWithFarm) {
     const missing: string[] = [];
 
