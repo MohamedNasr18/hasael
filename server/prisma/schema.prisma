@@ -164,20 +164,20 @@ model User {
   avatarUrl       String?
   status          UserStatus @default(ACTIVE)
   emailVerifiedAt DateTime?
-  
-  roles                  UserRole[]
-  sessions               UserSession[]
-  passwordResetTokens    PasswordResetToken[]
-  investorProfile        InvestorProfile?
-  farmOwnerProfile       FarmOwnerProfile?
-  serviceProviderProfile ServiceProviderProfile?
-  farms                  Farm[]
-  reviewedOpportunities  InvestmentOpportunity[] @relation("OpportunityReviewer")
-  investments            Investment[]
-  serviceListings        ServiceListing[]        @relation("ServiceListingProvider")
-  reviewedServiceListings ServiceListing[]       @relation("ServiceListingReviewer")
-  serviceRequests        ServiceRequest[]        @relation("ServiceRequestRequester")
-  receivedServiceRequests ServiceRequest[]       @relation("ServiceRequestProvider")
+
+  roles                   UserRole[]
+  sessions                UserSession[]
+  passwordResetTokens     PasswordResetToken[]
+  investorProfile         InvestorProfile?
+  farmOwnerProfile        FarmOwnerProfile?
+  serviceProviderProfile  ServiceProviderProfile?
+  farms                   Farm[]
+  reviewedOpportunities   InvestmentOpportunity[] @relation("OpportunityReviewer")
+  investments             Investment[]
+  serviceListings         ServiceListing[]        @relation("ServiceListingProvider")
+  reviewedServiceListings ServiceListing[]        @relation("ServiceListingReviewer")
+  serviceRequests         ServiceRequest[]        @relation("ServiceRequestRequester")
+  receivedServiceRequests ServiceRequest[]        @relation("ServiceRequestProvider")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -281,7 +281,7 @@ model RefreshToken {
   sessionId    String    @db.Uuid
   tokenHash    String    @unique
   expiresAt    DateTime
-  usedAt       DateTime? 
+  usedAt       DateTime?
   replacedById String?   @unique @db.Uuid
   createdAt    DateTime  @default(now())
 
@@ -310,26 +310,40 @@ model PasswordResetToken {
 }
 
 model Farm {
-  id     String @id @default(uuid()) @db.Uuid
+  id      String @id @default(uuid()) @db.Uuid
   ownerId String @db.Uuid
 
-  name           String
-  /// Lower-cased, trimmed `name` used for per-owner case-insensitive
-  /// uniqueness. Cleared on soft delete so the owner can reuse the name.
-  nameKey        String?
-  description    String?
-  country        String?
-  city           String?
-  address        String?
-  sizeInHectares Decimal?  @db.Decimal(10, 2)
-  farmType       FarmType
-  images         String[]  @default([])
+  name        String
+  nameKey     String?
+  description String?
+  country     String?
+  city        String?
+  address     String?
 
-  /// Soft delete: a deleted farm is hidden from reads but kept in the database.
+  // Location
+  latitude  Float?
+  longitude Float?
+
+  // Farm V2 financial information
+  sizeInHectares       Decimal? @db.Decimal(10, 2)
+  farmType             FarmType
+  estimatedValue       Decimal? @db.Decimal(16, 2)
+  landPrice            Decimal? @db.Decimal(16, 2)
+  annualOperatingCosts Decimal? @db.Decimal(16, 2)
+  annualRevenue        Decimal? @db.Decimal(16, 2)
+  currency             String?  @db.VarChar(3)
+  status               String?
+  crops                String?
+
+  // Images
+  photos FarmImage[]
+  images String[]    @default([])
+
   deletedAt DateTime?
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
+  // Existing relations - DO NOT REMOVE
   investmentOpportunities InvestmentOpportunity[]
   serviceRequests         ServiceRequest[]
 
@@ -342,6 +356,37 @@ model Farm {
   @@map("farms")
 }
 
+model FarmImage {
+  id     String @id @default(uuid()) @db.Uuid
+  farmId String @db.Uuid
+
+  farm Farm @relation(fields: [farmId], references: [id], onDelete: Cascade)
+
+  publicId  String @unique
+  secureUrl String
+  format    String
+  bytes     Int
+  width     Int
+  height    Int
+
+  isCover   Boolean @default(false)
+  sortOrder Int
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmId, sortOrder])
+  @@map("farm_images")
+}
+
+model PhotoCleanup {
+  publicId String   @id
+  due      DateTime
+
+  @@index([due])
+  @@map("photo_cleanup")
+}
+
 model InvestmentOpportunity {
   id     String @id @default(uuid()) @db.Uuid
   farmId String @db.Uuid
@@ -351,21 +396,21 @@ model InvestmentOpportunity {
   status      InvestmentStatus @default(DRAFT)
   currency    String           @default("EGP") @db.VarChar(3)
 
-  landValue          Decimal   @db.Decimal(15, 2)
-  valuationDate      DateTime?
-  totalUnits         Int
-  unitPrice          Decimal   @db.Decimal(15, 2)
-  minUnitsPerInvestor Int      @default(1)
+  landValue           Decimal   @db.Decimal(15, 2)
+  valuationDate       DateTime?
+  totalUnits          Int
+  unitPrice           Decimal   @db.Decimal(15, 2)
+  minUnitsPerInvestor Int       @default(1)
   maxUnitsPerInvestor Int?
-  committedUnits     Int       @default(0)
-  minFundingTarget   Decimal?  @db.Decimal(15, 2)
+  committedUnits      Int       @default(0)
+  minFundingTarget    Decimal?  @db.Decimal(15, 2)
 
   returnType            ReturnType
   returnBasis           ReturnBasis?
-  profitSharePercentage Decimal?       @db.Decimal(5, 2)
+  profitSharePercentage Decimal?         @db.Decimal(5, 2)
   payoutFrequency       PayoutFrequency?
   cropName              String?
-  expectedYieldPerUnit  Decimal?       @db.Decimal(12, 2)
+  expectedYieldPerUnit  Decimal?         @db.Decimal(12, 2)
   yieldUnit             YieldUnit?
   harvestSeason         String?
   returnNotes           String?
@@ -377,11 +422,11 @@ model InvestmentOpportunity {
 
   termsAndConditions String?
 
-  reviewedById   String?   @db.Uuid
-  reviewedAt     DateTime?
+  reviewedById    String?   @db.Uuid
+  reviewedAt      DateTime?
   rejectionReason String?
-  publishedAt    DateTime?
-  closedAt       DateTime?
+  publishedAt     DateTime?
+  closedAt        DateTime?
 
   farm       Farm  @relation(fields: [farmId], references: [id], onDelete: Cascade)
   reviewedBy User? @relation("OpportunityReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
@@ -402,11 +447,11 @@ model Investment {
   opportunityId String @db.Uuid
   investorId    String @db.Uuid
 
-  units Int
+  units             Int
   /// Price captured at purchase time; later opportunity edits never change it.
-  unitPriceSnapshot Decimal @db.Decimal(15, 2)
+  unitPriceSnapshot Decimal         @db.Decimal(15, 2)
   /// Computed server-side as units * unitPriceSnapshot.
-  amount            Decimal @db.Decimal(15, 2)
+  amount            Decimal         @db.Decimal(15, 2)
   status            InvestmentState @default(PENDING_PAYMENT)
 
   /// When an unpaid reservation expires. Cleared once it is no longer pending.
@@ -415,12 +460,17 @@ model Investment {
   cancelledAt   DateTime?
   refundedAt    DateTime?
 
+  /// Optional client retry key, scoped to the investor across opportunities.
+  idempotencyKey String? @db.VarChar(128)
+
   opportunity InvestmentOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
   investor    User                  @relation(fields: [investorId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  payments Payment[]
+  @@unique([investorId, idempotencyKey])
   @@index([opportunityId, status])
   @@index([investorId])
   @@map("investments")
@@ -434,23 +484,23 @@ model ServiceListing {
 
   providerId String @db.Uuid
 
-  title       String
-  description String?
-  category    ServiceListingCategory?
-  pricingModel ServicePricingModel?
+  title         String
+  description   String?
+  category      ServiceListingCategory?
+  pricingModel  ServicePricingModel?
   /// Null only when `pricingModel` is QUOTE.
-  price       Decimal?               @db.Decimal(15, 2)
-  currency    String                 @default("EGP") @db.VarChar(3)
+  price         Decimal?                @db.Decimal(15, 2)
+  currency      String                  @default("EGP") @db.VarChar(3)
   /// Governorates this listing serves.
-  coverageAreas String[]             @default([])
-  status      ServiceListingStatus   @default(DRAFT)
+  coverageAreas String[]                @default([])
+  status        ServiceListingStatus    @default(DRAFT)
 
   reviewedById    String?   @db.Uuid
   reviewedAt      DateTime?
   rejectionReason String?
   publishedAt     DateTime?
 
-  provider User  @relation("ServiceListingProvider", fields: [providerId], references: [id], onDelete: Cascade)
+  provider   User  @relation("ServiceListingProvider", fields: [providerId], references: [id], onDelete: Cascade)
   reviewedBy User? @relation("ServiceListingReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
 
   requests ServiceRequest[]
@@ -475,15 +525,15 @@ model ServiceRequest {
   /// Denormalized from the listing.
   providerId  String @db.Uuid
 
-  message            String?
-  preferredStartDate DateTime?
+  message              String?
+  preferredStartDate   DateTime?
   /// Hours, days or hectares, depending on the pricing model.
-  quantity           Decimal? @db.Decimal(12, 2)
+  quantity             Decimal?            @db.Decimal(12, 2)
   /// Captured at request time; later listing edits never change it.
-  priceSnapshot      Decimal? @db.Decimal(15, 2)
+  priceSnapshot        Decimal?            @db.Decimal(15, 2)
   pricingModelSnapshot ServicePricingModel
   /// Computed server-side as priceSnapshot * quantity; null for QUOTE.
-  estimatedTotal     Decimal? @db.Decimal(15, 2)
+  estimatedTotal       Decimal?            @db.Decimal(15, 2)
 
   status          ServiceRequestStatus @default(REQUESTED)
   rejectionReason String?
@@ -503,4 +553,39 @@ model ServiceRequest {
   @@index([requesterId])
   @@index([providerId, status])
   @@map("service_requests")
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  EXPIRED
+  UNKNOWN
+}
+
+model Payment {
+  id String @id @default(uuid()) @db.Uuid
+  investmentId String @db.Uuid
+  investment Investment @relation(fields: [investmentId], references: [id], onDelete: Restrict)
+  amountMinor BigInt
+  currency String @default("EGP")
+  provider String @default("PAYMOB")
+  integrationId Int
+  attempt Int
+  status PaymentStatus @default(CREATED)
+  providerOrderId String? @unique
+  providerIntentionId String? @unique
+  transactionId String? @unique
+  verifiedAt DateTime?
+  reconciliation String?
+  reviewNote String?
+  history Json @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([investmentId, attempt])
+  @@index([status])
+  @@map("payments")
 }

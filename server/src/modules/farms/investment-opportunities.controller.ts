@@ -14,8 +14,10 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
+import { ActiveRoleGuard } from '../../common/guards/active-role.guard.js';
 import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Role } from '../../generated/prisma/enums.js';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator.js';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { CreateInvestmentOpportunityDto } from './dto/create-investment-opportunity.dto.js';
@@ -33,6 +35,7 @@ export class InvestmentOpportunitiesController {
 
   @Post('farms/:farmId/investment-opportunities')
   @Roles(Role.FARM_OWNER)
+  @UseGuards(ActiveRoleGuard)
   create(
     @CurrentUser('userId') userId: string,
     @Param('farmId', new ParseUUIDPipe()) farmId: string,
@@ -66,6 +69,7 @@ export class InvestmentOpportunitiesController {
 
   @Patch('investment-opportunities/:id')
   @Roles(Role.FARM_OWNER)
+  @UseGuards(ActiveRoleGuard)
   update(
     @CurrentUser('userId') userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -76,6 +80,7 @@ export class InvestmentOpportunitiesController {
 
   @Delete('investment-opportunities/:id')
   @Roles(Role.FARM_OWNER)
+  @UseGuards(ActiveRoleGuard)
   remove(
     @CurrentUser('userId') userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -85,6 +90,7 @@ export class InvestmentOpportunitiesController {
 
   @Post('investment-opportunities/:id/submit')
   @Roles(Role.FARM_OWNER)
+  @UseGuards(ActiveRoleGuard)
   @HttpCode(HttpStatus.OK)
   submit(
     @CurrentUser('userId') userId: string,
@@ -116,21 +122,25 @@ export class InvestmentOpportunitiesController {
 
   @Post('investment-opportunities/:id/close')
   @Roles(Role.FARM_OWNER, Role.ADMIN)
+  @UseGuards(ActiveRoleGuard)
   @HttpCode(HttpStatus.OK)
   close(
     @CurrentUser('userId') userId: string,
+    @CurrentUser('activeRole') activeRole: AuthenticatedUser['activeRole'],
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
-    return this.opportunities.close(userId, id);
+    return this.opportunities.close(userId, id, activeRole);
   }
 
   @Post('investment-opportunities/:id/cancel')
   @Roles(Role.FARM_OWNER, Role.ADMIN)
+  @UseGuards(ActiveRoleGuard)
   @HttpCode(HttpStatus.OK)
   cancel(
     @CurrentUser('userId') userId: string,
+    @CurrentUser('activeRole') activeRole: AuthenticatedUser['activeRole'],
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
-    return this.opportunities.cancel(userId, id);
+    return this.opportunities.cancel(userId, id, activeRole);
   }
 }

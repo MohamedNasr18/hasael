@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -13,6 +14,7 @@ export const SAFE_USER_SELECT = {
   id: true,
   email: true,
   fullName: true,
+  phone: true,
   createdAt: true,
   updatedAt: true,
   roles: { select: { role: true } },
@@ -37,16 +39,14 @@ export class UserProfileService {
     return { ...user, activeRole };
   }
 
-  async update(
-    userId: string,
-    dto: UpdateUserDto,
-    activeRole: Role | null,
-  ) {
-    const data: { fullName?: string } = {};
+  async update(userId: string, dto: UpdateUserDto, activeRole: Role | null) {
+    const data: { fullName?: string; phone?: string | null } = {};
 
     if (dto.fullName !== undefined) {
       data.fullName = dto.fullName;
     }
+
+    if (dto.phone !== undefined) data.phone = dto.phone;
 
     if (Object.keys(data).length === 0) {
       throw new BadRequestException('No valid fields provided to update');
@@ -67,6 +67,10 @@ export class UserProfileService {
     } catch (e) {
       if ((e as { code?: string }).code === 'P2025') {
         throw new NotFoundException('User not found');
+      }
+
+      if ((e as { code?: string }).code === 'P2002' && data.phone != null) {
+        throw new ConflictException('Phone already exists');
       }
 
       this.logger.error('Failed to update user', e as Error);

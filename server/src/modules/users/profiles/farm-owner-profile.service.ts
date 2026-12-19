@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   AgriculturalExpertise,
   Role,
@@ -39,7 +40,13 @@ export class FarmOwnerProfileService {
       };
     }
 
-    return { ...profile, initialized: true };
+    return {
+      ...profile,
+      isCompleted:
+        profile.isCompleted &&
+        missingProfileFields(profile, REQUIRED_FIELDS).length === 0,
+      initialized: true,
+    };
   }
 
   async update(userId: string, dto: UpdateFarmOwnerProfileDto) {
@@ -72,7 +79,10 @@ export class FarmOwnerProfileService {
     const profile = await this.prisma.farmOwnerProfile.upsert({
       where: { userId },
       create: { userId, ...data },
-      update: data,
+      update: {
+        ...data,
+        ...(data.agriculturalExpertise?.length === 0 && { isCompleted: false }),
+      },
     });
 
     return { ...profile, initialized: true };
@@ -83,10 +93,11 @@ export class FarmOwnerProfileService {
       where: { userId },
     });
 
+    const missingFields = missingProfileFields(profile, REQUIRED_FIELDS);
     return {
       role: Role.FARM_OWNER,
-      isCompleted: profile?.isCompleted ?? false,
-      missingFields: missingProfileFields(profile, REQUIRED_FIELDS),
+      isCompleted: profile?.isCompleted === true && missingFields.length === 0,
+      missingFields,
     };
   }
 
@@ -102,10 +113,22 @@ export class FarmOwnerProfileService {
       );
     }
 
-    const updated = await this.prisma.farmOwnerProfile.update({
-      where: { userId },
-      data: { isCompleted: true },
-    });
+    const updated = await this.prisma.farmOwnerProfile
+      .update({
+        where: { userId, agriculturalExpertise: { isEmpty: false } },
+        data: { isCompleted: true },
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new BadRequestException(
+            'Missing required fields: agriculturalExpertise',
+          );
+        }
+        throw error;
+      });
 
     return { ...updated, initialized: true };
   }

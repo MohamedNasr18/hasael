@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { Role, ServiceExpertise } from '../../../generated/prisma/enums.js';
 import { UpdateServiceProviderProfileDto } from '../dto/update-service-provider-profile.dto.js';
 import { missingProfileFields } from './profile-completion.js';
@@ -38,7 +39,13 @@ export class ServiceProviderProfileService {
       };
     }
 
-    return { ...profile, initialized: true };
+    return {
+      ...profile,
+      isCompleted:
+        profile.isCompleted &&
+        missingProfileFields(profile, REQUIRED_FIELDS).length === 0,
+      initialized: true,
+    };
   }
 
   async update(userId: string, dto: UpdateServiceProviderProfileDto) {
@@ -75,7 +82,10 @@ export class ServiceProviderProfileService {
     const profile = await this.prisma.serviceProviderProfile.upsert({
       where: { userId },
       create: { userId, ...data },
-      update: data,
+      update: {
+        ...data,
+        ...(data.areasOfExpertise?.length === 0 && { isCompleted: false }),
+      },
     });
 
     return { ...profile, initialized: true };
@@ -86,10 +96,11 @@ export class ServiceProviderProfileService {
       where: { userId },
     });
 
+    const missingFields = missingProfileFields(profile, REQUIRED_FIELDS);
     return {
       role: Role.SERVICE_PROVIDER,
-      isCompleted: profile?.isCompleted ?? false,
-      missingFields: missingProfileFields(profile, REQUIRED_FIELDS),
+      isCompleted: profile?.isCompleted === true && missingFields.length === 0,
+      missingFields,
     };
   }
 
@@ -105,10 +116,22 @@ export class ServiceProviderProfileService {
       );
     }
 
-    const updated = await this.prisma.serviceProviderProfile.update({
-      where: { userId },
-      data: { isCompleted: true },
-    });
+    const updated = await this.prisma.serviceProviderProfile
+      .update({
+        where: { userId, areasOfExpertise: { isEmpty: false } },
+        data: { isCompleted: true },
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new BadRequestException(
+            'Missing required fields: areasOfExpertise',
+          );
+        }
+        throw error;
+      });
 
     return { ...updated, initialized: true };
   }

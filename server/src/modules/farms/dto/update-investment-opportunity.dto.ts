@@ -19,6 +19,8 @@ import {
 } from '../../../generated/prisma/enums.js';
 import { trim } from '../../../common/transformers/trim.js';
 import {
+  DECIMAL_12_2_PATTERN,
+  DECIMAL_15_2_PATTERN,
   NON_NEGATIVE_DECIMAL_PATTERN,
   PERCENTAGE_PATTERN,
   POSITIVE_DECIMAL_PATTERN,
@@ -48,6 +50,9 @@ export class UpdateInvestmentOpportunityDto {
   @IsString()
   @MaxLength(16)
   @Matches(POSITIVE_DECIMAL_PATTERN)
+  @Matches(DECIMAL_15_2_PATTERN, {
+    message: 'landValue exceeds the supported precision',
+  })
   landValue?: string;
 
   @ValidateIf((_obj, value) => value !== undefined)
@@ -66,6 +71,9 @@ export class UpdateInvestmentOpportunityDto {
   @IsString()
   @MaxLength(16)
   @Matches(POSITIVE_DECIMAL_PATTERN)
+  @Matches(DECIMAL_15_2_PATTERN, {
+    message: 'unitPrice exceeds the supported precision',
+  })
   unitPrice?: string;
 
   @ValidateIf((_obj, value) => value !== undefined)
@@ -85,6 +93,9 @@ export class UpdateInvestmentOpportunityDto {
   @IsString()
   @MaxLength(16)
   @Matches(NON_NEGATIVE_DECIMAL_PATTERN)
+  @Matches(DECIMAL_15_2_PATTERN, {
+    message: 'minFundingTarget exceeds the supported precision',
+  })
   minFundingTarget?: string;
 
   @ValidateIf((_obj, value) => value !== undefined)
@@ -118,6 +129,9 @@ export class UpdateInvestmentOpportunityDto {
   @IsString()
   @MaxLength(13)
   @Matches(POSITIVE_DECIMAL_PATTERN)
+  @Matches(DECIMAL_12_2_PATTERN, {
+    message: 'expectedYieldPerUnit exceeds the supported precision',
+  })
   expectedYieldPerUnit?: string;
 
   @ValidateIf((_obj, value) => value !== undefined)

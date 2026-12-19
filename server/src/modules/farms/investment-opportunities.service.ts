@@ -181,38 +181,8 @@ export class InvestmentOpportunitiesService {
   ) {
     await this.getOwnedFarm(userId, farmId);
 
-    const minUnitsPerInvestor = dto.minUnitsPerInvestor ?? 1;
-    this.assertUnitRange(dto.totalUnits, minUnitsPerInvestor);
-
     const opportunity = await this.prisma.investmentOpportunity.create({
-      data: {
-        farmId,
-        title: dto.title,
-        description: dto.description,
-        status: InvestmentStatus.DRAFT,
-        currency: dto.currency ?? 'EGP',
-        landValue: dto.landValue,
-        valuationDate: dto.valuationDate,
-        totalUnits: dto.totalUnits,
-        unitPrice: dto.unitPrice,
-        minUnitsPerInvestor,
-        maxUnitsPerInvestor: dto.maxUnitsPerInvestor,
-        minFundingTarget: dto.minFundingTarget,
-        returnType: dto.returnType,
-        returnBasis: dto.returnBasis,
-        profitSharePercentage: dto.profitSharePercentage,
-        payoutFrequency: dto.payoutFrequency,
-        cropName: dto.cropName,
-        expectedYieldPerUnit: dto.expectedYieldPerUnit,
-        yieldUnit: dto.yieldUnit,
-        harvestSeason: dto.harvestSeason,
-        returnNotes: dto.returnNotes,
-        investmentDeadline: dto.investmentDeadline,
-        startDate: dto.startDate,
-        endDate: dto.endDate,
-        expectedHarvestDate: dto.expectedHarvestDate,
-        termsAndConditions: dto.termsAndConditions,
-      },
+      data: { farmId, ...draftFields(dto) },
       include: OPPORTUNITY_INCLUDE,
     });
 
@@ -270,7 +240,10 @@ export class InvestmentOpportunitiesService {
     dto: UpdateInvestmentOpportunityDto,
   ) {
     const opportunity = await this.getManagedOpportunity(userId, id);
-    const fields = Object.keys(dto) as (keyof UpdateInvestmentOpportunityDto)[];
+    // Transformed DTOs carry every declared property; only supplied ones count.
+    const fields = (
+      Object.keys(dto) as (keyof UpdateInvestmentOpportunityDto)[]
+    ).filter((field) => dto[field] !== undefined);
 
     if (fields.length === 0) {
       throw new BadRequestException('No valid fields provided to update');
@@ -280,7 +253,7 @@ export class InvestmentOpportunitiesService {
 
     if (opportunity.status === InvestmentStatus.DRAFT) {
       data = this.buildUpdateData(dto);
-      this.assertUnitRange(
+      assertUnitRange(
         dto.totalUnits ?? opportunity.totalUnits,
         dto.minUnitsPerInvestor ?? opportunity.minUnitsPerInvestor,
       );
@@ -422,8 +395,12 @@ export class InvestmentOpportunitiesService {
     return toOpportunityResponse(updated);
   }
 
-  async close(userId: string, id: string) {
-    const opportunity = await this.getManagedOpportunity(userId, id, true);
+  async close(userId: string, id: string, activeRole?: Role | null) {
+    const opportunity = await this.getManagedOpportunity(
+      userId,
+      id,
+      activeRole === undefined || activeRole === Role.ADMIN,
+    );
 
     this.assertTransition(opportunity.status, InvestmentStatus.CLOSED);
 
@@ -439,8 +416,12 @@ export class InvestmentOpportunitiesService {
     return toOpportunityResponse(updated);
   }
 
-  async cancel(userId: string, id: string) {
-    const opportunity = await this.getManagedOpportunity(userId, id, true);
+  async cancel(userId: string, id: string, activeRole?: Role | null) {
+    const opportunity = await this.getManagedOpportunity(
+      userId,
+      id,
+      activeRole === undefined || activeRole === Role.ADMIN,
+    );
 
     this.assertTransition(opportunity.status, InvestmentStatus.CANCELLED);
 
@@ -555,18 +536,6 @@ export class InvestmentOpportunitiesService {
   private assertTransition(from: InvestmentStatus, to: InvestmentStatus) {
     if (!ALLOWED_TRANSITIONS[from]?.includes(to)) {
       throw new ConflictException(`Cannot change status from ${from} to ${to}`);
-    }
-  }
-
-  /**
-   * Mirrors the database CHECK constraint so an impossible unit split is a
-   * 400 instead of a raw constraint error.
-   */
-  private assertUnitRange(totalUnits: number, minUnitsPerInvestor: number) {
-    if (minUnitsPerInvestor > totalUnits) {
-      throw new BadRequestException(
-        'minUnitsPerInvestor cannot exceed totalUnits',
-      );
     }
   }
 
@@ -693,4 +662,54 @@ export class InvestmentOpportunitiesService {
 
     return data;
   }
+}
+
+/**
+ * Mirrors the database CHECK constraint so an impossible unit split is a
+ * 400 instead of a raw constraint error.
+ */
+function assertUnitRange(totalUnits: number, minUnitsPerInvestor: number) {
+  if (minUnitsPerInvestor > totalUnits) {
+    throw new BadRequestException(
+      'minUnitsPerInvestor cannot exceed totalUnits',
+    );
+  }
+}
+
+/**
+ * Persisted fields of a new DRAFT round. Shared by the opportunity endpoint and
+ * the nested write in Create Farm, so both apply identical defaults and checks.
+ * The status is always DRAFT; clients cannot choose it.
+ */
+export function draftFields(dto: CreateInvestmentOpportunityDto) {
+  const minUnitsPerInvestor = dto.minUnitsPerInvestor ?? 1;
+  assertUnitRange(dto.totalUnits, minUnitsPerInvestor);
+
+  return {
+    title: dto.title,
+    description: dto.description,
+    status: InvestmentStatus.DRAFT,
+    currency: dto.currency ?? 'EGP',
+    landValue: dto.landValue,
+    valuationDate: dto.valuationDate,
+    totalUnits: dto.totalUnits,
+    unitPrice: dto.unitPrice,
+    minUnitsPerInvestor,
+    maxUnitsPerInvestor: dto.maxUnitsPerInvestor,
+    minFundingTarget: dto.minFundingTarget,
+    returnType: dto.returnType,
+    returnBasis: dto.returnBasis,
+    profitSharePercentage: dto.profitSharePercentage,
+    payoutFrequency: dto.payoutFrequency,
+    cropName: dto.cropName,
+    expectedYieldPerUnit: dto.expectedYieldPerUnit,
+    yieldUnit: dto.yieldUnit,
+    harvestSeason: dto.harvestSeason,
+    returnNotes: dto.returnNotes,
+    investmentDeadline: dto.investmentDeadline,
+    startDate: dto.startDate,
+    endDate: dto.endDate,
+    expectedHarvestDate: dto.expectedHarvestDate,
+    termsAndConditions: dto.termsAndConditions,
+  };
 }

@@ -1,22 +1,47 @@
 import { Transform, Type } from 'class-transformer';
+import { IntersectionType } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
+  IsDefined,
   IsEnum,
   IsNumber,
+  IsObject,
   IsPositive,
   IsString,
   Max,
   MaxLength,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { FarmType } from '../../../generated/prisma/enums.js';
 import { trim, trimArray } from '../../../common/transformers/trim.js';
+import { CreateInvestmentOpportunityDto } from './create-investment-opportunity.dto.js';
+import { FarmFinanceDto } from './farm-finance.dto.js';
+import { FarmLocationDto } from './farm-location.dto.js';
 
 const MAX_SIZE_IN_HECTARES = 99_999_999.99;
 
-export class CreateFarmDto {
+export class CreateFarmDto extends IntersectionType(
+  FarmFinanceDto,
+  FarmLocationDto,
+) {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  investmentAvailable?: boolean;
+
+  @ValidateIf(
+    (dto: CreateFarmDto, value) =>
+      dto.investmentAvailable === true || value !== undefined,
+  )
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CreateInvestmentOpportunityDto)
+  investment?: CreateInvestmentOpportunityDto;
+
   @Transform(trim)
   @IsString()
   @MinLength(1)

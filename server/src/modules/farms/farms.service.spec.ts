@@ -132,7 +132,7 @@ describe('FarmsService', () => {
       expect(prisma.farm.findMany).toHaveBeenCalledWith({
         where: { deletedAt: null },
         include: expect.any(Object),
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: 10,
         take: 10,
       });
@@ -209,7 +209,7 @@ describe('FarmsService', () => {
       ).resolves.toMatchObject({ name: 'New name' });
 
       expect(prisma.farm.update).toHaveBeenCalledWith({
-        where: { id: 'farm-1' },
+        where: { id: 'farm-1', deletedAt: null },
         data: { name: 'New name', nameKey: 'new name' },
         include: expect.any(Object),
       });
@@ -256,6 +256,25 @@ describe('FarmsService', () => {
       expect(prisma.farm.update).toHaveBeenCalled();
     });
 
+    it('lets an assigned ADMIN manage other farms only while acting as ADMIN', async () => {
+      prisma.farm.findFirst.mockResolvedValue(
+        storedFarm({ ownerId: 'owner-2' }),
+      );
+      prisma.farm.update.mockResolvedValue(storedFarm({ ownerId: 'owner-2' }));
+      userRoles.hasRole.mockResolvedValue(true);
+
+      await expect(
+        service.update('admin-1', 'farm-1', { name: 'x' }, Role.FARM_OWNER),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.remove('admin-1', 'farm-1', Role.FARM_OWNER),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.farm.update).not.toHaveBeenCalled();
+
+      await service.update('admin-1', 'farm-1', { name: 'x' }, Role.ADMIN);
+      expect(prisma.farm.update).toHaveBeenCalledOnce();
+    });
+
     it('throws 404 when the farm is missing or deleted', async () => {
       prisma.farm.findFirst.mockResolvedValue(null);
 
@@ -277,7 +296,7 @@ describe('FarmsService', () => {
       });
 
       expect(prisma.farm.update).toHaveBeenCalledWith({
-        where: { id: 'farm-1' },
+        where: { id: 'farm-1', deletedAt: null },
         data: { deletedAt: expect.any(Date), nameKey: null },
       });
     });
@@ -305,6 +324,225 @@ describe('FarmsService', () => {
         id: 'farm-1',
       });
       expect(prisma.farm.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('Farm V2 fields', () => {
+    const v2 = {
+      status: 'Under cultivation',
+      crops: 'Oranges',
+      currency: 'EGP',
+      estimatedValue: '5000000.00',
+      landPrice: '4200000',
+      annualOperatingCosts: '150000.50',
+      annualRevenue: '600000',
+    };
+    const investment = {
+      title: 'Round',
+      landValue: '100',
+      unitPrice: '10',
+      totalUnits: 10,
+      returnType: 'CASH' as const,
+    };
+    const stored = storedFarm({
+      ...v2,
+      latitude: 29.3,
+      longitude: 30.8,
+      photos: [],
+      investmentOpportunities: [{ id: 'o-1', title: 'Round', status: 'DRAFT' }],
+    });
+
+    it('persists finance, location, crops and a nested DRAFT round on create', async () => {
+      prisma.farm.create.mockResolvedValue(stored);
+      userRoles.hasRole.mockResolvedValue(true);
+
+      await expect(
+        service.create('owner-1', {
+          name: 'Green Farm',
+          farmType: FarmType.CROPS,
+          latitude: 29.3,
+          longitude: 30.8,
+          ...v2,
+          investmentAvailable: true,
+          investment,
+        }),
+      ).resolves.toMatchObject({
+        ...v2,
+        latitude: 29.3,
+        longitude: 30.8,
+        investmentOpportunities: [{ status: 'DRAFT' }],
+      });
+
+      const { data } = prisma.farm.create.mock.calls[0][0];
+      expect(data).toMatchObject({ ...v2, latitude: 29.3, longitude: 30.8 });
+      expect(data.investmentOpportunities.create).toMatchObject({
+        ...investment,
+        status: 'DRAFT',
+        minUnitsPerInvestor: 1,
+        currency: 'EGP',
+      });
+      expect(userRoles.hasRole).toHaveBeenCalledWith(
+        'owner-1',
+        Role.FARM_OWNER,
+      );
+    });
+
+    it('creates no round when investment is not enabled', async () => {
+      prisma.farm.create.mockResolvedValue(stored);
+      await service.create('owner-1', {
+        name: 'Green Farm',
+        farmType: FarmType.CROPS,
+        investmentAvailable: false,
+      });
+      expect(
+        prisma.farm.create.mock.calls[0][0].data.investmentOpportunities,
+      ).toBeUndefined();
+    });
+
+    it('rejects investment details without opting in, and rounds for non-owners', async () => {
+      await expect(
+        service.create('owner-1', {
+          name: 'Green Farm',
+          farmType: FarmType.CROPS,
+          investment,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      userRoles.hasRole.mockResolvedValue(false);
+      await expect(
+        service.create('admin-1', {
+          name: 'Green Farm',
+          farmType: FarmType.CROPS,
+          investmentAvailable: true,
+          investment,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.farm.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an impossible unit split before writing', async () => {
+      userRoles.hasRole.mockResolvedValue(true);
+      await expect(
+        service.create('owner-1', {
+          name: 'Green Farm',
+          farmType: FarmType.CROPS,
+          investmentAvailable: true,
+          investment: { ...investment, minUnitsPerInvestor: 11 },
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.farm.create).not.toHaveBeenCalled();
+    });
+
+    it('exposes private fields only to the owner', async () => {
+      prisma.farm.findFirst.mockResolvedValue(stored);
+      const own = await service.findOne('farm-1', 'owner-1');
+      expect(own).toMatchObject({ ...v2, latitude: 29.3, photos: [] });
+
+      const other = await service.findOne('farm-1', 'someone-else');
+      for (const key of [
+        ...Object.keys(v2),
+        'latitude',
+        'longitude',
+        'photos',
+        'investmentOpportunities',
+      ])
+        expect(other).not.toHaveProperty(key);
+      expect(other).toMatchObject({ gallery: [], coverImageUrl: null });
+    });
+
+    it('updates finance fields and the coordinate pair', async () => {
+      prisma.farm.findFirst.mockResolvedValue(storedFarm());
+      prisma.farm.update.mockResolvedValue(stored);
+
+      await service.update('owner-1', 'farm-1', {
+        landPrice: '1.50',
+        crops: 'Wheat',
+        latitude: 1,
+        longitude: 2,
+      });
+      expect(prisma.farm.update).toHaveBeenCalledWith({
+        where: { id: 'farm-1', deletedAt: null },
+        data: {
+          landPrice: '1.50',
+          crops: 'Wheat',
+          latitude: 1,
+          longitude: 2,
+          // The first amount on a farm without one sets the only currency.
+          currency: 'EGP',
+        },
+        include: expect.any(Object),
+      });
+    });
+  });
+
+  describe('clearing optional farm information', () => {
+    const financed = storedFarm({
+      description: 'Old',
+      latitude: 29.3,
+      longitude: 30.8,
+      estimatedValue: '5000000',
+      landPrice: '4200000',
+      annualOperatingCosts: null,
+      annualRevenue: null,
+      currency: 'EGP',
+    });
+
+    it('clears description, one amount and the location with null', async () => {
+      prisma.farm.findFirst.mockResolvedValue(financed);
+      prisma.farm.update.mockResolvedValue(financed);
+
+      await service.update('owner-1', 'farm-1', {
+        description: null,
+        landPrice: null,
+        latitude: null,
+        longitude: null,
+      });
+      // Another amount remains, so the currency is untouched.
+      expect(prisma.farm.update).toHaveBeenCalledWith({
+        where: { id: 'farm-1', deletedAt: null },
+        data: {
+          description: null,
+          landPrice: null,
+          latitude: null,
+          longitude: null,
+        },
+        include: expect.any(Object),
+      });
+    });
+
+    it('clears the currency together with the last amount', async () => {
+      prisma.farm.findFirst.mockResolvedValue(financed);
+      prisma.farm.update.mockResolvedValue(financed);
+
+      await service.update('owner-1', 'farm-1', {
+        estimatedValue: null,
+        landPrice: null,
+        currency: 'EGP',
+      });
+      expect(prisma.farm.update.mock.calls[0][0].data).toEqual({
+        estimatedValue: null,
+        landPrice: null,
+        currency: null,
+      });
+    });
+
+    it('leaves the currency alone for unrelated edits', async () => {
+      prisma.farm.findFirst.mockResolvedValue(financed);
+      prisma.farm.update.mockResolvedValue(financed);
+      await service.update('owner-1', 'farm-1', { crops: 'Wheat' });
+      expect(prisma.farm.update.mock.calls[0][0].data).toEqual({
+        crops: 'Wheat',
+      });
+    });
+
+    it('stores no currency for a farm created without amounts', async () => {
+      prisma.farm.create.mockResolvedValue(storedFarm());
+      await service.create('owner-1', {
+        name: 'Green Farm',
+        farmType: FarmType.CROPS,
+        currency: 'EGP',
+      });
+      expect(prisma.farm.create.mock.calls[0][0].data.currency).toBeUndefined();
     });
   });
 });

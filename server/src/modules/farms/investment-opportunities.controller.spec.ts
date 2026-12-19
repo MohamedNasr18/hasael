@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { GUARDS_METADATA } from '@nestjs/common/constants.js';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator.js';
+import { ActiveRoleGuard } from '../../common/guards/active-role.guard.js';
 import { Role } from '../../generated/prisma/enums.js';
 import { InvestmentOpportunitiesController } from './investment-opportunities.controller.js';
 
@@ -11,6 +13,15 @@ const rolesOf = (property: keyof InvestmentOpportunitiesController) => {
 
   return Reflect.getMetadata(ROLES_KEY, handler) as Role[] | undefined;
 };
+
+const guardsOf = (property: keyof InvestmentOpportunitiesController) =>
+  Reflect.getMetadata(
+    GUARDS_METADATA,
+    Object.getOwnPropertyDescriptor(
+      InvestmentOpportunitiesController.prototype,
+      property,
+    )?.value,
+  ) as unknown[] | undefined;
 
 describe('InvestmentOpportunitiesController', () => {
   const opportunities = {
@@ -35,6 +46,26 @@ describe('InvestmentOpportunitiesController', () => {
     expect(rolesOf('update')).toEqual([Role.FARM_OWNER]);
     expect(rolesOf('remove')).toEqual([Role.FARM_OWNER]);
     expect(rolesOf('submit')).toEqual([Role.FARM_OWNER]);
+  });
+
+  it('requires the active role for owner-scoped actions only', () => {
+    for (const method of [
+      'create',
+      'update',
+      'remove',
+      'submit',
+      'close',
+      'cancel',
+    ] as const)
+      expect(guardsOf(method)).toContain(ActiveRoleGuard);
+    for (const method of [
+      'findAllForFarm',
+      'findOne',
+      'findPending',
+      'approve',
+      'reject',
+    ] as const)
+      expect(guardsOf(method)).toBeUndefined();
   });
 
   it('restricts review actions to admins', () => {
@@ -106,10 +137,18 @@ describe('InvestmentOpportunitiesController', () => {
       rejectionReason: 'No',
     });
 
-    expect(controller.close('owner-1', 'opp-1')).toBe('closed');
-    expect(opportunities.close).toHaveBeenCalledWith('owner-1', 'opp-1');
+    expect(controller.close('owner-1', 'FARM_OWNER', 'opp-1')).toBe('closed');
+    expect(opportunities.close).toHaveBeenCalledWith(
+      'owner-1',
+      'opp-1',
+      'FARM_OWNER',
+    );
 
-    expect(controller.cancel('owner-1', 'opp-1')).toBe('cancelled');
-    expect(opportunities.cancel).toHaveBeenCalledWith('owner-1', 'opp-1');
+    expect(controller.cancel('owner-1', 'ADMIN', 'opp-1')).toBe('cancelled');
+    expect(opportunities.cancel).toHaveBeenCalledWith(
+      'owner-1',
+      'opp-1',
+      'ADMIN',
+    );
   });
 });

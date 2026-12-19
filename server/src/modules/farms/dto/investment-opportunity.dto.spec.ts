@@ -247,3 +247,36 @@ describe('QueryInvestmentOpportunitiesDto', () => {
     ).not.toHaveLength(0);
   });
 });
+
+describe('opportunity money precision matches the database columns', () => {
+  it('accepts the largest DECIMAL(15,2) and DECIMAL(12,2) values', async () => {
+    const body = {
+      ...validCreate,
+      landValue: '9999999999999.99',
+      unitPrice: '9999999999999.99',
+      minFundingTarget: '9999999999999.99',
+      expectedYieldPerUnit: '9999999999.99',
+    };
+    expect(await check(CreateInvestmentOpportunityDto, body)).toHaveLength(0);
+    expect(await check(UpdateInvestmentOpportunityDto, body)).toHaveLength(0);
+  });
+
+  it('rejects values that would overflow the column (previously a 500)', async () => {
+    for (const extra of [
+      { landValue: '99999999999999' },
+      { unitPrice: '999999999999999' },
+      { minFundingTarget: '10000000000000' },
+      { expectedYieldPerUnit: '99999999999' },
+    ]) {
+      expect(
+        await check(CreateInvestmentOpportunityDto, {
+          ...validCreate,
+          ...extra,
+        }),
+      ).not.toHaveLength(0);
+      expect(
+        await check(UpdateInvestmentOpportunityDto, extra),
+      ).not.toHaveLength(0);
+    }
+  });
+});

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   AgriculturalInterest,
   InvestmentExperience,
@@ -40,7 +41,13 @@ export class InvestorProfileService {
       };
     }
 
-    return { ...profile, initialized: true };
+    return {
+      ...profile,
+      isCompleted:
+        profile.isCompleted &&
+        missingProfileFields(profile, REQUIRED_FIELDS).length === 0,
+      initialized: true,
+    };
   }
 
   async update(userId: string, dto: UpdateInvestorProfileDto) {
@@ -73,7 +80,10 @@ export class InvestorProfileService {
     const profile = await this.prisma.investorProfile.upsert({
       where: { userId },
       create: { userId, ...data },
-      update: data,
+      update: {
+        ...data,
+        ...(data.agriculturalInterests?.length === 0 && { isCompleted: false }),
+      },
     });
 
     return { ...profile, initialized: true };
@@ -84,10 +94,11 @@ export class InvestorProfileService {
       where: { userId },
     });
 
+    const missingFields = missingProfileFields(profile, REQUIRED_FIELDS);
     return {
       role: Role.INVESTOR,
-      isCompleted: profile?.isCompleted ?? false,
-      missingFields: missingProfileFields(profile, REQUIRED_FIELDS),
+      isCompleted: profile?.isCompleted === true && missingFields.length === 0,
+      missingFields,
     };
   }
 
@@ -103,10 +114,22 @@ export class InvestorProfileService {
       );
     }
 
-    const updated = await this.prisma.investorProfile.update({
-      where: { userId },
-      data: { isCompleted: true },
-    });
+    const updated = await this.prisma.investorProfile
+      .update({
+        where: { userId, agriculturalInterests: { isEmpty: false } },
+        data: { isCompleted: true },
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new BadRequestException(
+            'Missing required fields: agriculturalInterests',
+          );
+        }
+        throw error;
+      });
 
     return { ...updated, initialized: true };
   }

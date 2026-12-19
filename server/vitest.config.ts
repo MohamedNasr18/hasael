@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    setupFiles: ['./test/support/database-sentinel.ts'],
     include: ['**/*.spec.ts'],
   },
 });

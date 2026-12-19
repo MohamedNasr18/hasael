@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { IntersectionType } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
@@ -13,10 +14,21 @@ import {
 } from 'class-validator';
 import { FarmType } from '../../../generated/prisma/enums.js';
 import { trim, trimArray } from '../../../common/transformers/trim.js';
+import { FarmFinanceDto } from './farm-finance.dto.js';
+import { FarmLocationDto } from './farm-location.dto.js';
 
 const MAX_SIZE_IN_HECTARES = 99_999_999.99;
 
-export class UpdateFarmDto {
+/**
+ * Partial update. Omitted fields are unchanged and empty strings are invalid.
+ * Only optional information can be cleared with `null`: `description`, the
+ * four finance amounts and the coordinate pair. Required farm information
+ * (name, type, city, address, size, status, crops) rejects `null`.
+ */
+export class UpdateFarmDto extends IntersectionType(
+  FarmFinanceDto,
+  FarmLocationDto,
+) {
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)
   @IsString()
@@ -24,12 +36,13 @@ export class UpdateFarmDto {
   @MaxLength(120)
   name?: string;
 
-  @ValidateIf((_obj, value) => value !== undefined)
+  /** Optional: `null` clears it. */
+  @ValidateIf((_obj, value) => value !== undefined && value !== null)
   @Transform(trim)
   @IsString()
   @MinLength(1)
   @MaxLength(2000)
-  description?: string;
+  description?: string | null;
 
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trim)

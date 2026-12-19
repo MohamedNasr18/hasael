@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -15,6 +16,7 @@ import {
   YieldUnit,
 } from '../../generated/prisma/enums.js';
 import { InvestmentOpportunitiesService } from './investment-opportunities.service.js';
+import { UpdateInvestmentOpportunityDto } from './dto/update-investment-opportunity.dto.js';
 
 const decimal = (value: string) => new Prisma.Decimal(value);
 
@@ -365,6 +367,68 @@ describe('InvestmentOpportunitiesService', () => {
       await expect(
         service.update('owner-1', 'opp-1', { title: 'Hijack' }),
       ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  // The cases above pass plain objects; HTTP requests arrive as transformed
+  // DTO instances from the global ValidationPipe.
+  describe('update with a DTO from the real ValidationPipe', () => {
+    const pipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    const body = (value: object) =>
+      pipe.transform(value, {
+        type: 'body',
+        metatype: UpdateInvestmentOpportunityDto,
+      }) as Promise<UpdateInvestmentOpportunityDto>;
+
+    it('accepts an OPEN-round description edit', async () => {
+      prisma.investmentOpportunity.findFirst.mockResolvedValue(
+        storedOpportunity({ status: InvestmentStatus.OPEN }),
+      );
+      prisma.investmentOpportunity.update.mockResolvedValue(
+        storedOpportunity({ status: InvestmentStatus.OPEN }),
+      );
+
+      await service.update(
+        'owner-1',
+        'opp-1',
+        await body({ description: 'Updated', termsAndConditions: 'Terms' }),
+      );
+
+      expect(prisma.investmentOpportunity.update).toHaveBeenCalledWith({
+        where: { id: 'opp-1' },
+        data: { description: 'Updated', termsAndConditions: 'Terms' },
+        include: expect.any(Object),
+      });
+    });
+
+    it('still rejects frozen fields while OPEN', async () => {
+      prisma.investmentOpportunity.findFirst.mockResolvedValue(
+        storedOpportunity({ status: InvestmentStatus.OPEN }),
+      );
+
+      await expect(
+        service.update(
+          'owner-1',
+          'opp-1',
+          await body({ description: 'Updated', unitPrice: '2000.00' }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.investmentOpportunity.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty body', async () => {
+      prisma.investmentOpportunity.findFirst.mockResolvedValue(
+        storedOpportunity(),
+      );
+
+      await expect(
+        service.update('owner-1', 'opp-1', await body({})),
+      ).rejects.toThrow('No valid fields provided to update');
+      expect(prisma.investmentOpportunity.update).not.toHaveBeenCalled();
     });
   });
 

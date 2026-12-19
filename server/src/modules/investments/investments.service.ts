@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,13 +12,14 @@ import {
   InvestmentState,
   InvestmentStatus,
 } from '../../generated/prisma/enums.js';
+import { unresolvedPaymentWhere } from '../payments/payment-state.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { parseDurationMs } from '../../common/utils/duration.js';
 import { QueryInvestmentsDto } from './dto/query-investments.dto.js';
 import { ReserveInvestmentDto } from './dto/reserve-investment.dto.js';
 
-const DEFAULT_RESERVATION_WINDOW = '30m';
-const DEFAULT_RESERVATION_WINDOW_MS = 30 * 60_000;
+const DEFAULT_RESERVATION_WINDOW = '15m';
+const DEFAULT_RESERVATION_WINDOW_MS = 15 * 60_000;
 
 const SETTLEABLE_STATUSES: InvestmentStatus[] = [
   InvestmentStatus.OPEN,
@@ -100,157 +102,257 @@ export class InvestmentsService {
     );
   }
 
-  async reserve(investorId: string, dto: ReserveInvestmentDto) {
-    const { opportunityId, units } = dto;
+  async reserve(
+    investorId: string,
+    dto: ReserveInvestmentDto,
+    idempotencyKey?: string,
+  ) {
+    const opportunityId = dto.opportunityId.toLowerCase();
+    const { units } = dto;
+    if (
+      idempotencyKey !== undefined &&
+      !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)
+    ) {
+      throw new BadRequestException('Invalid Idempotency-Key');
+    }
 
-    return this.prisma.$transaction(async (tx) => {
-      const opportunity = await tx.investmentOpportunity.findFirst({
-        where: { id: opportunityId, farm: { deletedAt: null } },
-        select: {
-          id: true,
-          farmId: true,
-          status: true,
-          totalUnits: true,
-          minUnitsPerInvestor: true,
-          maxUnitsPerInvestor: true,
-          unitPrice: true,
-          farm: { select: { ownerId: true } },
-        },
-      });
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        if (idempotencyKey !== undefined) {
+          // Take the key lock before the opportunity lock. A key spans opportunities.
+          const lockKey = JSON.stringify([
+            'investment-reservation',
+            investorId.toLowerCase(),
+            idempotencyKey,
+          ]);
+          await tx.$queryRaw`
+          SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+        `;
+          const original = await tx.investment.findUnique({
+            where: {
+              investorId_idempotencyKey: { investorId, idempotencyKey },
+            },
+            include: INVESTMENT_INCLUDE,
+          });
+          if (original) {
+            if (
+              original.opportunityId !== opportunityId ||
+              original.units !== units
+            ) {
+              throw new ConflictException(
+                'Idempotency-Key already used for a different reservation',
+              );
+            }
+            return toInvestmentResponse(original);
+          }
+        }
 
-      if (!opportunity) {
-        throw new NotFoundException('Investment opportunity not found');
-      }
+        await this.lockOpportunity(tx, opportunityId);
+        const now = await this.databaseNow(tx);
+        await this.expireOpportunityReservations(tx, opportunityId, now);
 
-      if (opportunity.farm.ownerId === investorId) {
-        throw new ForbiddenException(
-          "You cannot invest in your own farm's opportunity",
-        );
-      }
-
-      if (opportunity.status !== InvestmentStatus.OPEN) {
-        throw new ConflictException(
-          'This opportunity is not open for investment',
-        );
-      }
-
-      if (units < opportunity.minUnitsPerInvestor) {
-        throw new BadRequestException(
-          `You must reserve at least ${opportunity.minUnitsPerInvestor} units`,
-        );
-      }
-
-      if (opportunity.maxUnitsPerInvestor !== null) {
-        // Count confirmed units plus reservations that are still live. An
-        // expired-but-unswept reservation no longer blocks the investor; its
-        // committed units are still released by the sweeper.
-        const now = new Date();
-        const held = await tx.investment.aggregate({
-          where: {
-            opportunityId,
-            investorId,
-            OR: [
-              { status: InvestmentState.CONFIRMED },
-              {
-                status: InvestmentState.PENDING_PAYMENT,
-                reservedUntil: { gt: now },
-              },
-            ],
+        const opportunity = await tx.investmentOpportunity.findFirst({
+          where: { id: opportunityId, farm: { deletedAt: null } },
+          select: {
+            status: true,
+            investmentDeadline: true,
+            minUnitsPerInvestor: true,
+            maxUnitsPerInvestor: true,
+            unitPrice: true,
+            farm: { select: { ownerId: true } },
           },
-          _sum: { units: true },
         });
-        const alreadyHeld = held._sum.units ?? 0;
 
-        if (alreadyHeld + units > opportunity.maxUnitsPerInvestor) {
-          throw new BadRequestException(
-            `You can hold at most ${opportunity.maxUnitsPerInvestor} units in this opportunity`,
+        // Return business errors so any reconciled expirations still commit.
+        if (!opportunity) {
+          return new NotFoundException('Investment opportunity not found');
+        }
+        if (opportunity.farm.ownerId === investorId) {
+          return new ForbiddenException(
+            "You cannot invest in your own farm's opportunity",
           );
         }
-      }
+        if (opportunity.status !== InvestmentStatus.OPEN) {
+          return new ConflictException(
+            'This opportunity is not open for investment',
+          );
+        }
+        if (
+          opportunity.investmentDeadline !== null &&
+          opportunity.investmentDeadline <= now
+        ) {
+          return new ConflictException('The investment deadline has passed');
+        }
+        if (units < opportunity.minUnitsPerInvestor) {
+          return new BadRequestException(
+            `You must reserve at least ${opportunity.minUnitsPerInvestor} units`,
+          );
+        }
 
-      // Atomic reservation: only succeeds while the round is OPEN and has room.
-      const reserved = await tx.$executeRaw`UPDATE "investment_opportunities" SET "committedUnits" = "committedUnits" + ${units}::int WHERE "id" = ${opportunityId}::uuid AND "status" = 'OPEN' AND "committedUnits" + ${units}::int <= "totalUnits"`;
+        if (opportunity.maxUnitsPerInvestor !== null) {
+          const held = await tx.investment.aggregate({
+            where: {
+              opportunityId,
+              investorId,
+              OR: [
+                { status: InvestmentState.CONFIRMED },
+                {
+                  status: InvestmentState.PENDING_PAYMENT,
+                  OR: [
+                    { reservedUntil: { gt: now } },
+                    {
+                      payments: {
+                        some: unresolvedPaymentWhere,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+            _sum: { units: true },
+          });
+          if (
+            (held._sum.units ?? 0) + units >
+            opportunity.maxUnitsPerInvestor
+          ) {
+            return new BadRequestException(
+              `You can hold at most ${opportunity.maxUnitsPerInvestor} units in this opportunity`,
+            );
+          }
+        }
 
-      if (reserved === 0) {
-        throw new ConflictException(
-          'Not enough units are available, or the opportunity is no longer open',
-        );
-      }
+        // The clock is read at the claim, after lock waits and validation.
+        const [claim] = await tx.$queryRaw<{ claimedAt: Date }[]>`
+        WITH claim_time AS MATERIALIZED (
+          SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "claimedAt"
+        )
+        UPDATE "investment_opportunities" AS opportunity
+        SET "committedUnits" = opportunity."committedUnits" + ${units}::int
+        FROM claim_time
+        WHERE opportunity."id" = ${opportunityId}::uuid
+          AND opportunity."status" = 'OPEN'
+          AND (opportunity."investmentDeadline" IS NULL
+            OR opportunity."investmentDeadline" > claim_time."claimedAt")
+          AND opportunity."committedUnits"::bigint + ${units}::bigint <= opportunity."totalUnits"
+        RETURNING claim_time."claimedAt"
+      `;
 
-      const unitPriceSnapshot = new Prisma.Decimal(opportunity.unitPrice);
+        if (!claim) {
+          return new ConflictException(
+            'Not enough units are available, or the opportunity is no longer open for investment',
+          );
+        }
 
-      const investment = await tx.investment.create({
-        data: {
-          opportunityId,
-          investorId,
-          units,
-          unitPriceSnapshot,
-          amount: unitPriceSnapshot.mul(units),
-          status: InvestmentState.PENDING_PAYMENT,
-          reservedUntil: new Date(Date.now() + this.reservationWindowMs),
-        },
-        include: INVESTMENT_INCLUDE,
-      });
-
-      const after = await tx.investmentOpportunity.findUnique({
-        where: { id: opportunityId },
-        select: { committedUnits: true, totalUnits: true },
-      });
-
-      if (after && after.committedUnits >= after.totalUnits) {
-        await tx.investmentOpportunity.updateMany({
-          where: { id: opportunityId, status: InvestmentStatus.OPEN },
-          data: { status: InvestmentStatus.FULLY_SUBSCRIBED },
+        const unitPriceSnapshot = new Prisma.Decimal(opportunity.unitPrice);
+        const investment = await tx.investment.create({
+          data: {
+            opportunityId,
+            investorId,
+            idempotencyKey,
+            units,
+            unitPriceSnapshot,
+            amount: unitPriceSnapshot.mul(units),
+            status: InvestmentState.PENDING_PAYMENT,
+            reservedUntil: new Date(
+              claim.claimedAt.getTime() + this.reservationWindowMs,
+            ),
+          },
+          include: INVESTMENT_INCLUDE,
         });
-      }
 
-      return toInvestmentResponse(investment);
-    });
+        const after = await tx.investmentOpportunity.findUnique({
+          where: { id: opportunityId },
+          select: { committedUnits: true, totalUnits: true },
+        });
+
+        if (after && after.committedUnits >= after.totalUnits) {
+          await tx.investmentOpportunity.updateMany({
+            where: { id: opportunityId, status: InvestmentStatus.OPEN },
+            data: { status: InvestmentStatus.FULLY_SUBSCRIBED },
+          });
+        }
+
+        return toInvestmentResponse(investment);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+
+    if (result instanceof HttpException) throw result;
+    return result;
   }
 
   /** Cancels the investor's own reservation while it is still unpaid. */
   async cancel(investorId: string, id: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const investment = await tx.investment.findFirst({
-        where: { id, investorId },
-        include: INVESTMENT_INCLUDE,
-      });
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const reference = await tx.investment.findFirst({
+          where: { id, investorId },
+          select: { opportunityId: true },
+        });
+        if (!reference) throw new NotFoundException('Investment not found');
 
-      if (!investment) {
-        throw new NotFoundException('Investment not found');
-      }
+        // Match the lock order used by reserve and the sweeper.
+        await this.lockOpportunity(tx, reference.opportunityId);
+        const investment = await tx.investment.findFirst({
+          where: { id, investorId },
+          include: INVESTMENT_INCLUDE,
+        });
+        if (!investment) throw new NotFoundException('Investment not found');
+        if (investment.status === InvestmentState.CANCELLED) {
+          return toInvestmentResponse(investment);
+        }
 
-      if (investment.status === InvestmentState.CANCELLED) {
-        return toInvestmentResponse(investment);
-      }
+        const now = await this.databaseNow(tx);
+        if (
+          investment.status === InvestmentState.PENDING_PAYMENT &&
+          investment.reservedUntil !== null &&
+          investment.reservedUntil <= now
+        ) {
+          await this.expireOpportunityReservations(
+            tx,
+            investment.opportunityId,
+            now,
+          );
+          return new ConflictException('The reservation has expired');
+        }
 
-      const claimed = await tx.investment.updateMany({
-        where: { id, investorId, status: InvestmentState.PENDING_PAYMENT },
-        data: {
-          status: InvestmentState.CANCELLED,
-          cancelledAt: new Date(),
-        },
-      });
+        const claimed = await tx.investment.updateMany({
+          where: {
+            id,
+            investorId,
+            status: InvestmentState.PENDING_PAYMENT,
+            payments: {
+              none: unresolvedPaymentWhere,
+            },
+          },
+          data: { status: InvestmentState.CANCELLED, cancelledAt: now },
+        });
 
-      if (claimed.count === 0) {
-        throw new ConflictException(
-          'Only reservations awaiting payment can be cancelled',
+        if (claimed.count === 0) {
+          return new ConflictException(
+            'Only reservations awaiting payment can be cancelled',
+          );
+        }
+
+        await this.releaseUnits(
+          tx,
+          investment.opportunityId,
+          investment.units,
+          now,
         );
-      }
 
-      await this.releaseUnits(tx, investment.opportunityId, investment.units);
+        const updated = await tx.investment.findUnique({
+          where: { id },
+          include: INVESTMENT_INCLUDE,
+        });
+        if (!updated) throw new NotFoundException('Investment not found');
+        return toInvestmentResponse(updated);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
 
-      const updated = await tx.investment.findUnique({
-        where: { id },
-        include: INVESTMENT_INCLUDE,
-      });
-
-      if (!updated) {
-        throw new NotFoundException('Investment not found');
-      }
-
-      return toInvestmentResponse(updated);
-    });
+    if (result instanceof HttpException) throw result;
+    return result;
   }
 
   /**
@@ -357,44 +459,84 @@ export class InvestmentsService {
     return this.findPage({}, query);
   }
 
-  /**
-   * Expires overdue unpaid reservations and releases their units.
-   *
-   * Idempotent and safe when two runs overlap: each reservation is claimed by
-   * a conditional status update, so only one run ever releases its units.
-   */
-  async expireReservations(now = new Date()) {
-    const candidates = await this.prisma.investment.findMany({
+  /** Reconciles overdue reservations using the same opportunity lock as reserve. */
+  async expireReservations(now?: Date) {
+    const cutoff = now ?? (await this.databaseNow(this.prisma));
+    const opportunities = await this.prisma.investment.findMany({
       where: {
         status: InvestmentState.PENDING_PAYMENT,
-        reservedUntil: { lt: now },
+        reservedUntil: { lte: cutoff },
+        payments: {
+          none: unresolvedPaymentWhere,
+        },
       },
-      select: { id: true, opportunityId: true, units: true },
+      distinct: ['opportunityId'],
+      select: { opportunityId: true },
     });
 
     let expired = 0;
-
-    for (const candidate of candidates) {
-      const didExpire = await this.prisma.$transaction(async (tx) => {
-        const claimed = await tx.investment.updateMany({
-          where: {
-            id: candidate.id,
-            status: InvestmentState.PENDING_PAYMENT,
-            reservedUntil: { lt: now },
-          },
-          data: { status: InvestmentState.EXPIRED },
-        });
-
-        if (claimed.count === 0) return false;
-
-        await this.releaseUnits(tx, candidate.opportunityId, candidate.units);
-        return true;
-      });
-
-      if (didExpire) expired += 1;
+    for (const { opportunityId } of opportunities) {
+      expired += await this.prisma.$transaction(
+        async (tx) => {
+          await this.lockOpportunity(tx, opportunityId);
+          return this.expireOpportunityReservations(tx, opportunityId, cutoff);
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
     }
-
     return { expired };
+  }
+
+  async databaseNow(tx: Prisma.TransactionClient) {
+    const [row] = await tx.$queryRaw<[{ now: Date }]>`
+      SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"
+    `;
+    return row.now;
+  }
+
+  async lockOpportunity(tx: Prisma.TransactionClient, id: string) {
+    // Serialize reopening rounds of the same farm and protect against soft deletion.
+    await tx.$queryRaw`
+      SELECT farm."id" FROM "farms" AS farm
+      JOIN "investment_opportunities" AS opportunity ON opportunity."farmId" = farm."id"
+      WHERE opportunity."id" = ${id}::uuid
+      FOR NO KEY UPDATE OF farm
+    `;
+    await tx.$queryRaw`
+      SELECT "id" FROM "investment_opportunities" WHERE "id" = ${id}::uuid FOR UPDATE
+    `;
+  }
+
+  private async expireOpportunityReservations(
+    tx: Prisma.TransactionClient,
+    opportunityId: string,
+    cutoff: Date,
+  ) {
+    const expired = await tx.investment.updateManyAndReturn({
+      where: {
+        opportunityId,
+        status: InvestmentState.PENDING_PAYMENT,
+        reservedUntil: { lte: cutoff },
+        payments: {
+          none: unresolvedPaymentWhere,
+        },
+      },
+      data: { status: InvestmentState.EXPIRED },
+      select: { units: true },
+    });
+    if (expired.length > 0) {
+      const units = expired.reduce(
+        (sum, reservation) => sum + reservation.units,
+        0,
+      );
+      await this.releaseUnits(
+        tx,
+        opportunityId,
+        units,
+        await this.databaseNow(tx),
+      );
+    }
+    return expired.length;
   }
 
   /**
@@ -420,6 +562,14 @@ export class InvestmentsService {
 
     for (const opportunity of due) {
       const outcome = await this.prisma.$transaction(async (tx) => {
+        await this.lockOpportunity(tx, opportunity.id);
+        const unresolvedPayment = await tx.payment.findFirst({
+          where: {
+            investment: { opportunityId: opportunity.id },
+            ...unresolvedPaymentWhere,
+          },
+        });
+        if (unresolvedPayment) return 'skipped';
         const funding = await tx.investment.aggregate({
           where: {
             opportunityId: opportunity.id,
@@ -427,8 +577,7 @@ export class InvestmentsService {
           },
           _sum: { amount: true },
         });
-        const confirmedAmount =
-          funding._sum.amount ?? new Prisma.Decimal(0);
+        const confirmedAmount = funding._sum.amount ?? new Prisma.Decimal(0);
         const target = opportunity.minFundingTarget;
         const failed = target !== null && confirmedAmount.lt(target);
 
@@ -517,6 +666,7 @@ export class InvestmentsService {
     tx: Prisma.TransactionClient,
     opportunityId: string,
     units: number,
+    now: Date,
   ) {
     await tx.$executeRaw`UPDATE "investment_opportunities" SET "committedUnits" = GREATEST("committedUnits" - ${units}::int, 0) WHERE "id" = ${opportunityId}::uuid`;
 
@@ -525,13 +675,16 @@ export class InvestmentsService {
       select: { farmId: true, status: true, investmentDeadline: true },
     });
 
-    if (!opportunity || opportunity.status !== InvestmentStatus.FULLY_SUBSCRIBED) {
+    if (
+      !opportunity ||
+      opportunity.status !== InvestmentStatus.FULLY_SUBSCRIBED
+    ) {
       return;
     }
 
     if (
       opportunity.investmentDeadline !== null &&
-      opportunity.investmentDeadline < new Date()
+      opportunity.investmentDeadline <= now
     ) {
       return;
     }

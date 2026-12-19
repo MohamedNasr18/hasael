@@ -19,6 +19,10 @@
       {
         "include": "modules/auth/assets/**/*",
         "watchAssets": true
+      },
+      {
+        "include": "modules/payments/assets/**/*",
+        "watchAssets": true
       }
     ]
   }

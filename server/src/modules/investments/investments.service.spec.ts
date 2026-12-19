@@ -20,6 +20,7 @@ const openOpportunity = (overrides: Record<string, unknown> = {}) => ({
   status: InvestmentStatus.OPEN,
   totalUnits: 100,
   minUnitsPerInvestor: 1,
+  investmentDeadline: null,
   maxUnitsPerInvestor: null,
   unitPrice: decimal('1000.00'),
   farm: { ownerId: 'owner-1' },
@@ -53,12 +54,14 @@ const storedInvestment = (overrides: Record<string, unknown> = {}) => ({
 
 describe('InvestmentsService', () => {
   const db = {
+    payment: { findFirst: vi.fn() },
     investment: {
       create: vi.fn(),
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       findMany: vi.fn(),
       updateMany: vi.fn(),
+      updateManyAndReturn: vi.fn(),
       count: vi.fn(),
       aggregate: vi.fn(),
     },
@@ -69,6 +72,7 @@ describe('InvestmentsService', () => {
       updateMany: vi.fn(),
     },
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
   };
 
   const prisma = {
@@ -84,6 +88,15 @@ describe('InvestmentsService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    db.payment.findFirst.mockResolvedValue(null);
+    db.investment.updateManyAndReturn.mockResolvedValue([]);
+    db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('RETURNING claim_time'))
+        return [{ claimedAt: new Date() }];
+      if (sql.includes('AS "now"')) return [{ now: new Date() }];
+      return [];
+    });
     service = new InvestmentsService(prisma as never, config as never);
   });
 
@@ -128,14 +141,14 @@ describe('InvestmentsService', () => {
       db.investmentOpportunity.findFirst.mockImplementation(async () =>
         openOpportunity({ totalUnits: total }),
       );
-      db.$executeRaw.mockImplementation(
-        async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-          const units = values[0] as number;
-          if (committed + units <= total) {
-            committed += units;
-            return 1;
-          }
-          return 0;
+      db.$queryRaw.mockImplementation(
+        async (strings: TemplateStringsArray, units: number) => {
+          const sql = strings.join('');
+          if (sql.includes('AS "now"')) return [{ now: new Date() }];
+          if (!sql.includes('RETURNING claim_time')) return [];
+          if (committed + units > total) return [];
+          committed += units;
+          return [{ claimedAt: new Date() }];
         },
       );
       db.investment.create.mockImplementation(
@@ -247,6 +260,7 @@ describe('InvestmentsService', () => {
             OR?: Array<{
               status?: InvestmentState;
               reservedUntil?: { gt: Date };
+              OR?: Array<{ reservedUntil?: { gt: Date } }>;
             }>;
           };
         }) => {
@@ -257,9 +271,16 @@ describe('InvestmentsService', () => {
                 ? clauses.some(
                     (clause) =>
                       clause.status === row.status &&
-                      (clause.reservedUntil === undefined ||
-                        (row.reservedUntil !== null &&
-                          row.reservedUntil > clause.reservedUntil.gt)),
+                      (clause.OR
+                        ? clause.OR.some(
+                            (part) =>
+                              part.reservedUntil &&
+                              row.reservedUntil !== null &&
+                              row.reservedUntil > part.reservedUntil.gt,
+                          )
+                        : clause.reservedUntil === undefined ||
+                          (row.reservedUntil !== null &&
+                            row.reservedUntil > clause.reservedUntil.gt)),
                   )
                 : true,
             )
@@ -278,7 +299,7 @@ describe('InvestmentsService', () => {
       await expect(
         service.reserve('investor-1', { opportunityId: 'opp-1', units: 3 }),
       ).resolves.toBeDefined();
-      expect(db.$executeRaw).toHaveBeenCalled();
+      expect(db.investment.create).toHaveBeenCalled();
     });
 
     it('rejects a non-OPEN opportunity', async () => {
@@ -293,11 +314,25 @@ describe('InvestmentsService', () => {
 
     it('returns a conflict when the atomic reservation matches no rows', async () => {
       db.investmentOpportunity.findFirst.mockResolvedValue(openOpportunity());
-      db.$executeRaw.mockResolvedValue(0);
+      db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+        strings.join('').includes('AS "now"') ? [{ now: new Date() }] : [],
+      );
 
       await expect(
         service.reserve('investor-1', { opportunityId: 'opp-1', units: 1 }),
       ).rejects.toThrow(ConflictException);
+      expect(db.investment.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a reservation at the exact database deadline', async () => {
+      const now = new Date();
+      db.$queryRaw.mockResolvedValue([{ now }]);
+      db.investmentOpportunity.findFirst.mockResolvedValue(
+        openOpportunity({ investmentDeadline: now }),
+      );
+      await expect(
+        service.reserve('investor-1', { opportunityId: 'opp-1', units: 1 }),
+      ).rejects.toThrow('The investment deadline has passed');
       expect(db.investment.create).not.toHaveBeenCalled();
     });
 
@@ -406,10 +441,8 @@ describe('InvestmentsService', () => {
 
   describe('expireReservations', () => {
     it('expires overdue reservations and releases their units', async () => {
-      db.investment.findMany.mockResolvedValue([
-        { id: 'inv-1', opportunityId: 'opp-1', units: 5 },
-      ]);
-      db.investment.updateMany.mockResolvedValue({ count: 1 });
+      db.investment.findMany.mockResolvedValue([{ opportunityId: 'opp-1' }]);
+      db.investment.updateManyAndReturn.mockResolvedValue([{ units: 5 }]);
       db.$executeRaw.mockResolvedValue(1);
       db.investmentOpportunity.findUnique.mockResolvedValue({
         farmId: 'farm-1',
@@ -420,18 +453,16 @@ describe('InvestmentsService', () => {
       const result = await service.expireReservations(new Date());
 
       expect(result.expired).toBe(1);
-      expect(db.investment.updateMany).toHaveBeenCalledWith(
+      expect(db.investment.updateManyAndReturn).toHaveBeenCalledWith(
         expect.objectContaining({ data: { status: InvestmentState.EXPIRED } }),
       );
     });
 
     it('is idempotent: a second run claims nothing', async () => {
       db.investment.findMany
-        .mockResolvedValueOnce([
-          { id: 'inv-1', opportunityId: 'opp-1', units: 5 },
-        ])
+        .mockResolvedValueOnce([{ opportunityId: 'opp-1' }])
         .mockResolvedValueOnce([]);
-      db.investment.updateMany.mockResolvedValue({ count: 1 });
+      db.investment.updateManyAndReturn.mockResolvedValue([{ units: 5 }]);
       db.$executeRaw.mockResolvedValue(1);
       db.investmentOpportunity.findUnique.mockResolvedValue({
         farmId: 'farm-1',
@@ -447,12 +478,10 @@ describe('InvestmentsService', () => {
     });
 
     it('does not double-release when two runs overlap', async () => {
-      db.investment.findMany.mockResolvedValue([
-        { id: 'inv-1', opportunityId: 'opp-1', units: 5 },
-      ]);
-      db.investment.updateMany
-        .mockResolvedValueOnce({ count: 1 })
-        .mockResolvedValueOnce({ count: 0 });
+      db.investment.findMany.mockResolvedValue([{ opportunityId: 'opp-1' }]);
+      db.investment.updateManyAndReturn
+        .mockResolvedValueOnce([{ units: 5 }])
+        .mockResolvedValueOnce([]);
       db.$executeRaw.mockResolvedValue(1);
       db.investmentOpportunity.findUnique.mockResolvedValue({
         farmId: 'farm-1',
@@ -679,7 +708,7 @@ describe('InvestmentsService', () => {
       );
     });
 
-    it("hides an investment that belongs to another investor", async () => {
+    it('hides an investment that belongs to another investor', async () => {
       db.investment.findFirst.mockResolvedValue(null);
 
       await expect(service.getMine('investor-2', 'inv-1')).rejects.toThrow(
@@ -718,7 +747,7 @@ describe('InvestmentsService', () => {
       expect(result.items[0].investor).not.toHaveProperty('email');
     });
 
-    it("hides an opportunity the owner does not own", async () => {
+    it('hides an opportunity the owner does not own', async () => {
       db.investmentOpportunity.findFirst.mockResolvedValue({
         id: 'opp-1',
         farm: { ownerId: 'owner-2' },

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { Role } from '../../../generated/prisma/enums.js';
 import { FarmOwnerProfileService } from './farm-owner-profile.service.js';
 import { InvestorProfileService } from './investor-profile.service.js';
@@ -123,6 +124,9 @@ describe.each(cases)('$label profile service', (c) => {
   let service: ProfileService;
 
   const delegate = () => prisma[c.delegate];
+  const requiredList = c.requiredFields.find((key) =>
+    Array.isArray(c.emptyDefaults[key]),
+  )!;
 
   const storedProfile = (overrides: Record<string, unknown> = {}) => ({
     id: 'profile-1',
@@ -206,9 +210,35 @@ describe.each(cases)('$label profile service', (c) => {
         update: { ...partial },
       });
     });
+
+    it('invalidates completion when a required list is cleared', async () => {
+      const cleared = { [requiredList]: [] };
+      delegate().upsert.mockResolvedValue(storedProfile(cleared));
+      await expect(service.update('user-1', cleared)).resolves.toMatchObject({
+        isCompleted: false,
+      });
+      expect(delegate().upsert).toHaveBeenCalledWith({
+        where: { userId: 'user-1' },
+        create: { userId: 'user-1', ...cleared },
+        update: { ...cleared, isCompleted: false },
+      });
+    });
   });
 
   describe('completion', () => {
+    it('reports older incomplete data even when its stored flag is true', async () => {
+      delegate().findUnique.mockResolvedValue(
+        storedProfile({ [requiredList]: [], isCompleted: true }),
+      );
+      await expect(service.get('user-1')).resolves.toMatchObject({
+        isCompleted: false,
+      });
+      await expect(service.getCompletion('user-1')).resolves.toMatchObject({
+        isCompleted: false,
+        missingFields: [requiredList],
+      });
+    });
+
     it('reports every required field as missing for an uninitialized profile', async () => {
       delegate().findUnique.mockResolvedValue(null);
 
@@ -240,18 +270,29 @@ describe.each(cases)('$label profile service', (c) => {
 
     it('marks a filled profile as completed', async () => {
       delegate().findUnique.mockResolvedValue(storedProfile());
-      delegate().update.mockResolvedValue(
-        storedProfile({ isCompleted: true }),
-      );
+      delegate().update.mockResolvedValue(storedProfile({ isCompleted: true }));
 
       await expect(service.complete('user-1')).resolves.toMatchObject({
         isCompleted: true,
         initialized: true,
       });
       expect(delegate().update).toHaveBeenCalledWith({
-        where: { userId: 'user-1' },
+        where: { userId: 'user-1', [requiredList]: { isEmpty: false } },
         data: { isCompleted: true },
       });
+    });
+
+    it('rejects completion when a required list is cleared after validation', async () => {
+      delegate().findUnique.mockResolvedValue(storedProfile());
+      delegate().update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Record no longer matches', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+      await expect(service.complete('user-1')).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 });

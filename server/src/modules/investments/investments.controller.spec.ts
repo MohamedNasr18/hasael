@@ -21,14 +21,24 @@ describe('InvestmentsController', () => {
     listForOpportunity: vi.fn(),
     listAll: vi.fn(),
   };
-  const controller = new InvestmentsController(investments as never);
+  const dashboard = { getOverview: vi.fn(), getPortfolio: vi.fn() };
+  const details = { getDetails: vi.fn() };
+  const controller = new InvestmentsController(
+    investments as never,
+    dashboard as never,
+    details as never,
+  );
 
   it('reserves units for the authenticated investor', () => {
     const dto = { opportunityId: 'opp-1', units: 5 };
     investments.reserve.mockReturnValue('reserved');
 
-    expect(controller.reserve('investor-1', dto as never)).toBe('reserved');
-    expect(investments.reserve).toHaveBeenCalledWith('investor-1', dto);
+    expect(controller.reserve('investor-1', dto, 'retry-1')).toBe('reserved');
+    expect(investments.reserve).toHaveBeenCalledWith(
+      'investor-1',
+      dto,
+      'retry-1',
+    );
   });
 
   it('cancels the authenticated investor reservation', () => {
@@ -48,6 +58,32 @@ describe('InvestmentsController', () => {
 
     expect(investments.listMine).toHaveBeenCalledWith('investor-1', query);
     expect(investments.getMine).toHaveBeenCalledWith('investor-1', 'inv-1');
+  });
+
+  it('passes only the authenticated investor to the dashboard service', () => {
+    dashboard.getOverview.mockReturnValue('overview');
+    expect(controller.getDashboard('investor-1')).toBe('overview');
+    expect(dashboard.getOverview).toHaveBeenCalledExactlyOnceWith('investor-1');
+  });
+
+  it('passes only the authenticated investor and validated portfolio filters', () => {
+    const query = { page: 1, limit: 6, sort: 'newest' } as const;
+    dashboard.getPortfolio.mockReturnValue('portfolio');
+    expect(controller.getPortfolio('investor-1', query)).toBe('portfolio');
+    expect(dashboard.getPortfolio).toHaveBeenCalledWith('investor-1', query);
+    expect(rolesOf('getPortfolio')).toEqual([Role.INVESTOR]);
+  });
+
+  it('scopes confirmed details to the authenticated investor', () => {
+    details.getDetails.mockReturnValue('confirmed details');
+    expect(controller.getDetails('investor-1', 'investment-1')).toBe(
+      'confirmed details',
+    );
+    expect(details.getDetails).toHaveBeenCalledWith(
+      'investor-1',
+      'investment-1',
+    );
+    expect(rolesOf('getDetails')).toEqual([Role.INVESTOR]);
   });
 
   it('lists received investments for the acting farm owner', () => {
@@ -80,6 +116,7 @@ describe('InvestmentsController', () => {
     expect(rolesOf('reserve')).toEqual([Role.INVESTOR]);
     expect(rolesOf('cancel')).toEqual([Role.INVESTOR]);
     expect(rolesOf('listMine')).toEqual([Role.INVESTOR]);
+    expect(rolesOf('getDashboard')).toEqual([Role.INVESTOR]);
     expect(rolesOf('getMine')).toEqual([Role.INVESTOR]);
   });
 
