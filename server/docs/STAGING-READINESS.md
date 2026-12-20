@@ -22,4 +22,41 @@ npm run provision:staging-admin -- --email admin@example.com --expect-host db --
 
 Supply the real expected database name and host and inject `DATABASE_URL` through the runtime environment. The command verifies database identity and migrations, prompts for a hidden password and confirmation, and requires typing the database identity before creating a new ADMIN-only account. Repeat for independent administrators. Existing accounts remain unchanged. The development provisioning command stays separate.
 
-Container build, Nginx configuration, domain configuration, provider E2E verification and deployment are follow-up phases.
+## Docker images
+
+Build both targets from the backend root. Use the same release tag for both images. Replace the example tag with the published Git revision for deployment.
+
+```sh
+docker build --target runtime -t hasael-backend:phase-9.5 .
+docker build --target migration -t hasael-migration:phase-9.5 .
+```
+
+The default `runtime` target runs `node dist/main` as the unprivileged Node user. It installs Chromium and its system libraries with the locked Playwright Core CLI. Receipts embed the bundled IBM Plex Sans Arabic and Latin fonts, with Noto and Liberation available as fallbacks. Keep the asset allowlist in `.dockerignore` current when adding templates, images or fonts.
+
+### Staging runbook
+
+These examples assume a preconfigured private network named `hasael-private` and a separate PostgreSQL 16 container named `db` with a persistent volume and no published database port. Store environment files outside the repository. Supply only `DATABASE_URL` in the database file and the full production configuration, including `PORT=3000` and Paymob test credentials, in the backend file.
+
+Establish database backup protection before staging deployment or migration execution. Run the one-time migration service explicitly and check its exit status before starting the API. The `migration` target uses the locked Prisma 7.10.1 CLI with `prisma7.config.ts`, contains no Chromium and defaults to CLI help.
+
+```sh
+docker run --rm --init --network hasael-private --env-file /etc/hasael/database.env hasael-migration:phase-9.5 npm run migrate:deploy
+```
+
+Start a single API replica behind host Nginx. Reserve `127.0.0.1:8100` for the frontend.
+
+```sh
+docker run -d --name hasael-backend --init --stop-timeout 30 --network hasael-private \
+  --env-file /etc/hasael/backend.env -p 127.0.0.1:8101:3000 \
+  --log-opt max-size=20m --log-opt max-file=5 hasael-backend:phase-9.5
+curl -fsS http://127.0.0.1:8101/health/ready
+```
+
+Docker probes `/health/ready` on container port 3000 every 30 seconds. Provision each administrator manually after migrations, using the expected database identity described above.
+
+```sh
+docker run --rm -it --init --network hasael-private --env-file /etc/hasael/database.env \
+  hasael-backend:phase-9.5 node dist/cli/provision-staging-admin.js --email admin@example.com --expect-host db --expect-database hasael_staging
+```
+
+Phase 9.9 covers startup, migrations, database integration, health responses and graceful shutdown. Nginx configuration, domain configuration, provider E2E verification and deployment follow in later phases.

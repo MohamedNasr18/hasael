@@ -1,0 +1,30 @@
+# Deny everything by default, including local environments, keys, dumps and output.
+**
+!package.json
+!package-lock.json
+!nest-cli.json
+!tsconfig.json
+!tsconfig.build.json
+!prisma7.config.ts
+!prisma/schema.prisma
+!prisma/migrations/migration_lock.toml
+!prisma/migrations/*/migration.sql
+!src/**/*.ts
+!src/modules/auth/assets/*.jpg
+!src/modules/payments/assets/*.webp
+!src/modules/payments/assets/*.woff2
+!src/modules/payments/assets/IBM-Plex-Sans-Arabic-LICENSE.txt
+
+# Regenerate the client in Linux and exclude nested development artifacts.
+src/generated/prisma
+**/node_modules
+**/.git
+**/.env*
+**/dist
+**/coverage
+**/tmp
+**/test
+**/__tests__
+**/*.spec.ts
+**/*.test.ts
+**/*.tmp.ts
