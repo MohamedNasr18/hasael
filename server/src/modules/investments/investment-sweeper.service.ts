@@ -1,6 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { BackgroundWork } from '../../common/lifecycle/background-work.js';
 import { parseDurationMs } from '../../common/utils/duration.js';
+import { describeError } from '../../common/utils/log-safety.js';
 import { InvestmentsService } from './investments.service.js';
 
 const SWEEP_INTERVAL_MS = parseDurationMs(
@@ -12,10 +14,18 @@ const SWEEP_INTERVAL_MS = parseDurationMs(
 export class InvestmentSweeperService {
   private readonly logger = new Logger(InvestmentSweeperService.name);
 
-  constructor(private readonly investments: InvestmentsService) {}
+  constructor(
+    private readonly investments: InvestmentsService,
+    @Optional() private readonly work?: BackgroundWork,
+  ) {}
 
   @Interval(SWEEP_INTERVAL_MS)
   async sweep() {
+    if (this.work) return this.work.run(() => this.runSweep());
+    return this.runSweep();
+  }
+
+  private async runSweep() {
     try {
       const { expired } = await this.investments.expireReservations();
       const { cancelled, closed } = await this.investments.settleDueRounds();
@@ -26,10 +36,7 @@ export class InvestmentSweeperService {
         );
       }
     } catch (error) {
-      this.logger.error(
-        'Investment sweep failed',
-        error instanceof Error ? error.stack : undefined,
-      );
+      this.logger.error(`Investment sweep failed: ${describeError(error)}`);
     }
   }
 }

@@ -82,7 +82,7 @@ describe.skipIf(!process.env.HASAEL_PAYMENT_TEST_DATABASE_URL)(
       opportunity = round.id;
     });
     afterAll(async () => {
-      await db?.onModuleDestroy();
+      await db?.onApplicationShutdown();
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
     });

@@ -159,14 +159,21 @@ export function receiptHtml(data: ReceiptData, language: 'en' | 'ar') {
 export async function renderPaymentReceipt(
   data: ReceiptData,
   language: 'en' | 'ar',
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const html = receiptHtml(data, language);
+  signal?.throwIfAborted();
   const browser = await chromium.launch({
     headless: true,
     timeout: 15000,
     ...(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' }),
   });
+  // Aborting (timeout or shutdown) closes the browser, which ends any pending
+  // page operation; the finally block below still runs.
+  const abort = () => void browser.close().catch(() => undefined);
+  signal?.addEventListener('abort', abort, { once: true });
   try {
+    signal?.throwIfAborted();
     const page = await browser.newPage({ javaScriptEnabled: false });
     await page.route('**/*', (route) => route.abort());
     await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
@@ -176,6 +183,7 @@ export async function renderPaymentReceipt(
       preferCSSPageSize: true,
     });
   } finally {
+    signal?.removeEventListener('abort', abort);
     await browser.close();
   }
 }

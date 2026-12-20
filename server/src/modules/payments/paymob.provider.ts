@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { readPaymobSettings } from './paymob-config.js';
 
 export const callbackFields = [
   'amount_cents',
@@ -69,48 +70,14 @@ export class PaymobProvider extends PaymentProvider {
   private readonly logger = new Logger(PaymobProvider.name);
 
   config() {
-    const {
-      PAYMOB_MODE: mode,
-      PAYMOB_SECRET_KEY: secret,
-      PAYMOB_PUBLIC_KEY: publicKey,
-      PAYMOB_HMAC_SECRET: hmac,
-      PAYMOB_INTEGRATION_ID: integration,
-      PAYMOB_NOTIFICATION_URL: notification,
-      PAYMOB_REDIRECTION_URL: redirect,
-    } = process.env;
-    const integrationId = Number(integration);
-    const redirectProtocol =
-      redirect && URL.canParse(redirect)
-        ? new URL(redirect).protocol
-        : undefined;
-    const invalidFields = [
-      mode !== 'test' && 'PAYMOB_MODE',
-      (!secret || !/^(egy_)?sk_test_/.test(secret)) && 'PAYMOB_SECRET_KEY',
-      (!publicKey || !/^(egy_)?pk_test_/.test(publicKey)) &&
-        'PAYMOB_PUBLIC_KEY',
-      !hmac && 'PAYMOB_HMAC_SECRET',
-      (!Number.isSafeInteger(integrationId) || integrationId <= 0) &&
-        'PAYMOB_INTEGRATION_ID',
-      (!notification?.startsWith('https://') || !URL.canParse(notification)) &&
-        'PAYMOB_NOTIFICATION_URL',
-      redirectProtocol !== 'http:' &&
-        redirectProtocol !== 'https:' &&
-        'PAYMOB_REDIRECTION_URL',
-    ].filter(Boolean);
-    if (
-      !secret ||
-      !publicKey ||
-      !hmac ||
-      !notification ||
-      !redirect ||
-      invalidFields.length > 0
-    ) {
+    const { settings, invalidFields } = readPaymobSettings();
+    if (!settings) {
       this.logger.warn(
         `Invalid test payment configuration: ${invalidFields.join(', ')}`,
       );
       throw new ServiceUnavailableException('Test payments are unavailable');
     }
-    return { secret, publicKey, hmac, integrationId, notification, redirect };
+    return settings;
   }
 
   async create(input: IntentionInput) {

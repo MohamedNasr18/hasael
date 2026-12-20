@@ -423,7 +423,7 @@ export async function runProvisionAdmin(
   }
 }
 
-async function readIdentity(pool: Pool): Promise<DatabaseIdentity> {
+export async function readIdentity(pool: Pool): Promise<DatabaseIdentity> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN READ ONLY');

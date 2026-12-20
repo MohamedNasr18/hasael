@@ -3,9 +3,14 @@ import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
+  ServiceUnavailableException,
   StreamableFile,
 } from '@nestjs/common';
+import { BackgroundWork } from '../../common/lifecycle/background-work.js';
+import { describeError } from '../../common/utils/log-safety.js';
 import sharp from 'sharp';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../database/prisma.service.js';
@@ -55,17 +60,26 @@ export class FarmImagesService {
   constructor(
     private db: PrismaService,
     private cloud: CloudinaryService,
+    @Optional() private readonly work?: BackgroundWork,
   ) {}
+  private readonly logger = new Logger(FarmImagesService.name);
   private timer?: NodeJS.Timeout;
   onModuleInit() {
-    this.timer = setInterval(
-      () => void this.retryCleanup().catch(() => undefined),
-      60000,
-    );
+    this.timer = setInterval(() => void this.runCleanup(), 60000);
     this.timer.unref();
   }
   onModuleDestroy() {
     clearInterval(this.timer);
+  }
+  private async runCleanup() {
+    const cleanup = () =>
+      this.retryCleanup().catch((error: unknown) => {
+        // An unconfigured Cloudinary is reported where uploads are attempted.
+        if (!(error instanceof ServiceUnavailableException))
+          this.logger.warn(`Photo cleanup retry failed: ${describeError(error)}`);
+      });
+    if (this.work) await this.work.run(cleanup);
+    else await cleanup();
   }
   private async retryCleanup() {
     this.cloud.ensureConfigured();

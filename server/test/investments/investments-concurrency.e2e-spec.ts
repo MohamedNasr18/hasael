@@ -145,7 +145,7 @@ describe.skipIf(!testDb)(
           });
         }
       } finally {
-        await secondPrisma?.onModuleDestroy();
+        await secondPrisma?.onApplicationShutdown();
         await app?.close();
         vi.unstubAllEnvs();
       }
@@ -696,7 +696,7 @@ describe.skipIf(!testDb)(
           await prisma.investment.count({ where: { opportunityId: round.id } }),
         ).toBe(1);
       } finally {
-        await freshPrisma.onModuleDestroy();
+        await freshPrisma.onApplicationShutdown();
       }
     });
 

@@ -4,6 +4,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { UserStatus } from '../../../generated/prisma/enums.js';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { parseDurationMs } from '../../../common/utils/duration.js';
+import {
+  describeError,
+  maskEmail,
+} from '../../../common/utils/log-safety.js';
 import type { ForgotPasswordDto } from '../dto/forgot-password.dto.js';
 import type { ResetPasswordDto } from '../dto/reset-password.dto.js';
 import { MailService } from './mail.service.js';
@@ -66,8 +70,7 @@ export class PasswordResetService {
       );
     } catch (error) {
       this.logger.error(
-        `Failed to send password reset email to ${user.email}`,
-        error instanceof Error ? error.stack : undefined,
+        `Failed to send password reset email to ${maskEmail(user.email)}: ${describeError(error)}`,
       );
     }
   }

@@ -20,7 +20,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { Role, PaymentStatus } from '../../generated/prisma/enums.js';
 import { PaymentsService } from './payments.service.js';
 import { PaymentResultService } from './payment-result.service.js';
-import { renderPaymentReceipt } from './payment-receipt.js';
+import { ReceiptRendererService } from './receipt-renderer.service.js';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator.js';
 
 @Controller('payments')
@@ -28,6 +28,7 @@ export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,
     private readonly results: PaymentResultService,
+    private readonly receipts: ReceiptRendererService,
   ) {}
   @Post('investments/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -91,7 +92,7 @@ export class PaymentsController {
       id,
       user.activeRole === Role.ADMIN,
     );
-    const pdf = await renderPaymentReceipt(data, lang);
+    const pdf = await this.receipts.render(data, lang);
     return new StreamableFile(pdf, {
       type: 'application/pdf',
       disposition: `attachment; filename="${data.receiptReference}.pdf"`,

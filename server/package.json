@@ -6,8 +6,13 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "nest build",
+    "prisma:generate": "prisma generate --config prisma7.config.ts",
+    "migrate:deploy": "prisma migrate deploy --config prisma7.config.ts",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -21,7 +26,8 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "test:db": "node scripts/prepare-test-database.mjs",
-    "provision:admin": "node scripts/provision-admin.mjs"
+    "provision:admin": "node scripts/provision-admin.mjs",
+    "provision:staging-admin": "node dist/cli/provision-staging-admin.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

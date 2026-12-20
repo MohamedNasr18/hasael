@@ -13,6 +13,9 @@ import { FarmsModule } from './modules/farms/farms.module.js';
 import { InvestmentsModule } from './modules/investments/investments.module.js';
 import { PaymentsModule } from './modules/payments/payments.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
+import { validateEnvironment } from './config/environment.js';
+import { LifecycleModule } from './common/lifecycle/lifecycle.module.js';
+import { HealthController } from './health/health.controller.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -21,14 +24,17 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
 
 @Module({
   imports: [
+    // Owner decision: NestJS Observe stays disabled and unlinked. With
+    // `enabled: false` it sends nothing and starts no worker.
     ObserveModule.forRoot({
-      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+      enabled: false,
       serviceId: 'Server',
     }),
+    LifecycleModule,
     DatabaseModule,
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: validateEnvironment,
     }),
     ThrottlerModule.forRoot({
       throttlers: [
@@ -45,7 +51,7 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
     InvestmentsModule,
     ServicesModule, PaymentsModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [
     AppService,
     {
@@ -55,4 +61,3 @@ const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 100);
   ],
 })
 export class AppModule { }
-

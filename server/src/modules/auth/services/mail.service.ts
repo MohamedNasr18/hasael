@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
@@ -9,7 +13,8 @@ import { parseDurationMs } from '../../../common/utils/duration.js';
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter: Transporter;
+  /** Null in production without SMTP: delivery fails instead of pretending. */
+  private readonly transporter: Transporter | null;
   private readonly from: string;
   private readonly isProduction: boolean;
   private readonly logResetLinks: boolean;
@@ -44,7 +49,9 @@ export class MailService {
               }
             : undefined,
         })
-      : nodemailer.createTransport({ jsonTransport: true });
+      : this.isProduction
+        ? null
+        : nodemailer.createTransport({ jsonTransport: true });
   }
 
   async sendPasswordResetEmail(to: string, resetUrl: string) {
@@ -58,6 +65,10 @@ export class MailService {
   );
 
   const template = buildResetPasswordEmailTemplate(resetUrl, ttlMs);
+
+  if (!this.transporter) {
+    throw new ServiceUnavailableException('Email delivery is not configured');
+  }
 
   return this.transporter.sendMail({
     from: this.from,

@@ -3,9 +3,12 @@ import {
   Logger,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { BackgroundWork } from '../../common/lifecycle/background-work.js';
+import { describeError } from '../../common/utils/log-safety.js';
 import { Prisma, type Payment } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { InvestmentsService } from '../investments/investments.service.js';
@@ -38,10 +41,16 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly investments: InvestmentsService,
     private readonly provider: PaymentProvider,
+    @Optional() private readonly work?: BackgroundWork,
   ) {}
 
   @Interval(60_000)
   async markOverdue() {
+    if (this.work) return this.work.run(() => this.runOverdueCheck());
+    return this.runOverdueCheck();
+  }
+
+  private async runOverdueCheck() {
     try {
       const cutoff = new Date(Date.now() - 300_000);
       const candidates = await this.prisma.payment.findMany({
@@ -83,8 +92,10 @@ export class PaymentsService {
           });
         });
       }
-    } catch {
-      this.logger.error('Payment overdue check failed');
+    } catch (error) {
+      this.logger.error(
+        `Payment overdue check failed: ${describeError(error)}`,
+      );
     }
   }
   async initiate(userId: string, id: string) {

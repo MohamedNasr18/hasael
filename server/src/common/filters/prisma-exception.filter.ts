@@ -58,10 +58,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         status = mapped.status;
         message = mapped.message;
       } else {
-        this.logger.error(
-          `Unhandled Prisma error ${exception.code}: ${exception.message}`,
-          exception.stack,
-        );
+        this.logger.error(`Unhandled Prisma error ${exception.code}`);
       }
     }
 

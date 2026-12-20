@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type { Role } from '../../../generated/prisma/enums.js';
+import { describeError } from '../../../common/utils/log-safety.js';
 import { UpdateUserDto } from '../dto/update-user.dto.js';
 
 export const SAFE_USER_SELECT = {
@@ -73,7 +74,7 @@ export class UserProfileService {
         throw new ConflictException('Phone already exists');
       }
 
-      this.logger.error('Failed to update user', e as Error);
+      this.logger.error(`Failed to update user: ${describeError(e)}`);
       throw new InternalServerErrorException('Could not update user');
     }
   }
