@@ -1,0 +1,133 @@
+name: hasael
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  hasael-frontend:
+    image: ${FRONTEND_IMAGE:-hasael-frontend:staging}
+    build:
+      context: ../../hasael-frontend
+      target: runtime
+      args:
+        VITE_APP_ENV: staging
+        VITE_APP_NAME: ${VITE_APP_NAME:-HASAEL}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:?Set the public HTTPS API URL}
+        VITE_DEFAULT_LANGUAGE: ${VITE_DEFAULT_LANGUAGE:-ar}
+        VITE_DEFAULT_CURRENCY: ${VITE_DEFAULT_CURRENCY:-EGP}
+        VITE_DEFAULT_TIMEZONE: ${VITE_DEFAULT_TIMEZONE:-Africa/Cairo}
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+        VITE_MAPTILER_API_KEY: ${VITE_MAPTILER_API_KEY:-}
+    ports:
+      - "127.0.0.1:8100:8080"
+    networks: [web]
+    restart: unless-stopped
+    logging: *logging
+
+  hasael-backend:
+    image: ${BACKEND_IMAGE:-hasael-backend:staging}
+    build:
+      context: ../server
+      target: runtime
+    init: true
+    stop_grace_period: 30s
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "127.0.0.1:8101:3000"
+    networks: [outbound, database]
+    depends_on:
+      hasael-db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      TRUST_PROXY_HOPS: "1"
+      ISOLATED_LOCAL_TEST: "false"
+      DATABASE_URL: postgresql://hasael_app:${APP_DB_PASSWORD:?Set application password}@hasael-db:5432/hasael
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      DB_CONNECTION_TIMEOUT_MS: ${DB_CONNECTION_TIMEOUT_MS:-5000}
+      DB_IDLE_TIMEOUT_MS: ${DB_IDLE_TIMEOUT_MS:-30000}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-30000}
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Required}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Required}
+      RESET_PASSWORD_URL: ${RESET_PASSWORD_URL:?Required}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Required}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:?Required}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:?Required}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:?Required}
+      MAIL_HOST: ${MAIL_HOST:?Required}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SECURE: ${MAIL_SECURE:-false}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:?Required}
+      PAYMOB_MODE: test
+      PAYMOB_SECRET_KEY: ${PAYMOB_SECRET_KEY:?Test key required}
+      PAYMOB_PUBLIC_KEY: ${PAYMOB_PUBLIC_KEY:?Test key required}
+      PAYMOB_HMAC_SECRET: ${PAYMOB_HMAC_SECRET:?Required}
+      PAYMOB_INTEGRATION_ID: ${PAYMOB_INTEGRATION_ID:?Required}
+      PAYMOB_NOTIFICATION_URL: ${PAYMOB_NOTIFICATION_URL:?Required}
+      PAYMOB_REDIRECTION_URL: ${PAYMOB_REDIRECTION_URL:?Required}
+
+  hasael-db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    logging: *logging
+    networks: [database]
+    environment:
+      POSTGRES_DB: hasael
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set application password}
+      MIGRATION_DB_PASSWORD: ${MIGRATION_DB_PASSWORD:?Set migration password}
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+      - ./grant-app.sql:/opt/grant-app.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-d", "hasael", "-t", "3"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  hasael-migrate:
+    profiles: [migration]
+    image: ${MIGRATION_IMAGE:-hasael-migrate:staging}
+    build:
+      context: ../server
+      target: migration
+    command: ["npm", "run", "migrate:deploy"]
+    restart: "no"
+    logging: *logging
+    networks: [database]
+    depends_on:
+      hasael-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://hasael_migrate:${MIGRATION_DB_PASSWORD:?Set migration password}@hasael-db:5432/hasael
+
+networks:
+  web: {}
+  outbound: {}
+  database:
+    name: hasael-private
+    internal: true
+
+volumes:
+  pgdata:
+    name: hasael-pgdata
+
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_FILE:?Set bootstrap password file path}
