@@ -52,6 +52,32 @@ describe('PrismaExceptionFilter', () => {
     });
   });
 
+  it('maps P2004 (a failed constraint) to 400', () => {
+    const filter = new PrismaExceptionFilter();
+    const { host, status, json } = createHost();
+
+    filter.catch(prismaError('P2004'), host as never);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 400,
+      message: 'A provided value violates a database constraint',
+    });
+  });
+
+  it('maps a raw CHECK violation (23514) to 400', () => {
+    const filter = new PrismaExceptionFilter();
+    const { host, status, json } = createHost();
+
+    filter.catch(prismaError('23514'), host as never);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 400,
+      message: 'A provided value violates a database constraint',
+    });
+  });
+
   it('maps unknown Prisma errors to a safe 500', () => {
     const filter = new PrismaExceptionFilter();
     const { host, status, json } = createHost();

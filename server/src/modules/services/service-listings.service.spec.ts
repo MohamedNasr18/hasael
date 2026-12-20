@@ -44,17 +44,26 @@ describe('ServiceListingsService', () => {
       findMany: vi.fn(),
       count: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
   };
 
   const userRoles = { hasRole: vi.fn() };
   const profiles = { getCompletion: vi.fn() };
 
+  const providerProfileComplete = () =>
+    profiles.getCompletion.mockResolvedValue({
+      role: 'SERVICE_PROVIDER',
+      isCompleted: true,
+      missingFields: [],
+    });
+
   let service: ServiceListingsService;
 
   beforeEach(() => {
     vi.resetAllMocks();
     userRoles.hasRole.mockResolvedValue(false);
+    db.serviceListing.updateMany.mockResolvedValue({ count: 1 });
     service = new ServiceListingsService(
       db as never,
       userRoles as never,
@@ -66,7 +75,9 @@ describe('ServiceListingsService', () => {
     it('creates a draft owned by the caller', async () => {
       db.serviceListing.create.mockResolvedValue(storedListing());
 
-      const result = await service.create('provider-1', { title: 'Irrigation' });
+      const result = await service.create('provider-1', {
+        title: 'Irrigation',
+      });
 
       expect(db.serviceListing.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -103,7 +114,9 @@ describe('ServiceListingsService', () => {
     it('does not expose provider contact details', async () => {
       db.serviceListing.create.mockResolvedValue(storedListing());
 
-      const result = await service.create('provider-1', { title: 'Irrigation' });
+      const result = await service.create('provider-1', {
+        title: 'Irrigation',
+      });
 
       expect(result.provider).toEqual({
         id: 'provider-1',
@@ -126,31 +139,23 @@ describe('ServiceListingsService', () => {
       await expect(service.submit('provider-1', 'listing-1')).rejects.toThrow(
         ForbiddenException,
       );
-      expect(db.serviceListing.update).not.toHaveBeenCalled();
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects an incomplete draft with a clear 400', async () => {
       db.serviceListing.findUnique.mockResolvedValue(
         storedListing({ category: null, coverageAreas: [] }),
       );
-      profiles.getCompletion.mockResolvedValue({
-        role: 'SERVICE_PROVIDER',
-        isCompleted: true,
-        missingFields: [],
-      });
+      providerProfileComplete();
 
       await expect(service.submit('provider-1', 'listing-1')).rejects.toThrow(
         BadRequestException,
       );
-      expect(db.serviceListing.update).not.toHaveBeenCalled();
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
     });
 
     it('requires a price unless the pricing model is QUOTE', async () => {
-      profiles.getCompletion.mockResolvedValue({
-        role: 'SERVICE_PROVIDER',
-        isCompleted: true,
-        missingFields: [],
-      });
+      providerProfileComplete();
       db.serviceListing.findUnique.mockResolvedValue(
         storedListing({ pricingModel: ServicePricingModel.FIXED, price: null }),
       );
@@ -158,41 +163,45 @@ describe('ServiceListingsService', () => {
       await expect(service.submit('provider-1', 'listing-1')).rejects.toThrow(
         BadRequestException,
       );
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
 
-      db.serviceListing.findUnique.mockResolvedValue(
-        storedListing({ pricingModel: ServicePricingModel.QUOTE, price: null }),
-      );
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({
-          pricingModel: ServicePricingModel.QUOTE,
-          price: null,
-          status: ServiceListingStatus.PENDING_REVIEW,
-        }),
-      );
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({
+            pricingModel: ServicePricingModel.QUOTE,
+            price: null,
+          }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({
+            pricingModel: ServicePricingModel.QUOTE,
+            price: null,
+            status: ServiceListingStatus.PENDING_REVIEW,
+          }),
+        );
 
       const result = await service.submit('provider-1', 'listing-1');
 
       expect(result.status).toBe(ServiceListingStatus.PENDING_REVIEW);
     });
 
-    it('moves a complete draft to PENDING_REVIEW', async () => {
-      db.serviceListing.findUnique.mockResolvedValue(storedListing());
-      profiles.getCompletion.mockResolvedValue({
-        role: 'SERVICE_PROVIDER',
-        isCompleted: true,
-        missingFields: [],
-      });
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
-      );
+    it('moves a complete draft to PENDING_REVIEW and clears the rejection reason', async () => {
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(storedListing({ rejectionReason: 'Fix photos' }))
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
+        );
+      providerProfileComplete();
 
       await service.submit('provider-1', 'listing-1');
 
-      expect(db.serviceListing.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: { status: ServiceListingStatus.PENDING_REVIEW },
-        }),
-      );
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.DRAFT },
+        data: {
+          rejectionReason: null,
+          status: ServiceListingStatus.PENDING_REVIEW,
+        },
+      });
     });
 
     it('returns 409 for an invalid transition', async () => {
@@ -205,59 +214,71 @@ describe('ServiceListingsService', () => {
       );
       expect(profiles.getCompletion).not.toHaveBeenCalled();
     });
+
+    it('returns 409 when the conditional update matches no row', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(storedListing());
+      providerProfileComplete();
+      db.serviceListing.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.submit('provider-1', 'listing-1')).rejects.toThrow(
+        ConflictException,
+      );
+    });
   });
 
   describe('review', () => {
     it('approve publishes the listing', async () => {
-      db.serviceListing.findUnique.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
-      );
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({
-          status: ServiceListingStatus.ACTIVE,
-          publishedAt: new Date(),
-        }),
-      );
-
-      await service.approve('admin-1', 'listing-1');
-
-      expect(db.serviceListing.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({
             status: ServiceListingStatus.ACTIVE,
-            reviewedById: 'admin-1',
-            reviewedAt: expect.any(Date),
-            publishedAt: expect.any(Date),
-            rejectionReason: null,
+            publishedAt: new Date(),
           }),
+        );
+
+      const result = await service.approve('admin-1', 'listing-1');
+
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.PENDING_REVIEW },
+        data: expect.objectContaining({
+          status: ServiceListingStatus.ACTIVE,
+          reviewedById: 'admin-1',
+          reviewedAt: expect.any(Date),
+          publishedAt: expect.any(Date),
+          rejectionReason: null,
         }),
-      );
+      });
+      expect(result.status).toBe(ServiceListingStatus.ACTIVE);
     });
 
     it('reject returns the listing to DRAFT with a reason', async () => {
-      db.serviceListing.findUnique.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
-      );
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({
-          status: ServiceListingStatus.DRAFT,
-          rejectionReason: 'Missing photos',
-        }),
-      );
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.PENDING_REVIEW }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({
+            status: ServiceListingStatus.DRAFT,
+            rejectionReason: 'Missing photos',
+          }),
+        );
 
-      await service.reject('admin-1', 'listing-1', {
+      const result = await service.reject('admin-1', 'listing-1', {
         rejectionReason: 'Missing photos',
       });
 
-      expect(db.serviceListing.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            status: ServiceListingStatus.DRAFT,
-            rejectionReason: 'Missing photos',
-            publishedAt: null,
-          }),
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.PENDING_REVIEW },
+        data: expect.objectContaining({
+          status: ServiceListingStatus.DRAFT,
+          rejectionReason: 'Missing photos',
+          publishedAt: null,
         }),
-      );
+      });
+      expect(result.status).toBe(ServiceListingStatus.DRAFT);
     });
 
     it('rejects approval of a listing that is not pending', async () => {
@@ -268,6 +289,7 @@ describe('ServiceListingsService', () => {
       await expect(service.approve('admin-1', 'listing-1')).rejects.toThrow(
         ConflictException,
       );
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects a listing that is not pending', async () => {
@@ -278,34 +300,63 @@ describe('ServiceListingsService', () => {
       await expect(
         service.reject('admin-1', 'listing-1', { rejectionReason: 'No' }),
       ).rejects.toThrow(ConflictException);
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
     });
   });
 
   describe('provider lifecycle', () => {
     it('pauses an ACTIVE listing', async () => {
-      db.serviceListing.findUnique.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.ACTIVE }),
-      );
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.PAUSED }),
-      );
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.ACTIVE }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.PAUSED }),
+        );
 
       const result = await service.pause('provider-1', 'listing-1');
 
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.ACTIVE },
+        data: { status: ServiceListingStatus.PAUSED },
+      });
       expect(result.status).toBe(ServiceListingStatus.PAUSED);
     });
 
     it('re-activates a PAUSED listing', async () => {
-      db.serviceListing.findUnique.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.PAUSED }),
-      );
-      db.serviceListing.update.mockResolvedValue(
-        storedListing({ status: ServiceListingStatus.ACTIVE }),
-      );
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.PAUSED }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.ACTIVE }),
+        );
 
       const result = await service.activate('provider-1', 'listing-1');
 
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.PAUSED },
+        data: { status: ServiceListingStatus.ACTIVE },
+      });
       expect(result.status).toBe(ServiceListingStatus.ACTIVE);
+    });
+
+    it('archives an ACTIVE listing', async () => {
+      db.serviceListing.findUnique
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.ACTIVE }),
+        )
+        .mockResolvedValueOnce(
+          storedListing({ status: ServiceListingStatus.ARCHIVED }),
+        );
+
+      const result = await service.archive('provider-1', 'listing-1');
+
+      expect(db.serviceListing.updateMany).toHaveBeenCalledWith({
+        where: { id: 'listing-1', status: ServiceListingStatus.ACTIVE },
+        data: { status: ServiceListingStatus.ARCHIVED },
+      });
+      expect(result.status).toBe(ServiceListingStatus.ARCHIVED);
     });
 
     it('cannot pause a DRAFT listing', async () => {
@@ -314,7 +365,18 @@ describe('ServiceListingsService', () => {
       await expect(service.pause('provider-1', 'listing-1')).rejects.toThrow(
         ConflictException,
       );
-      expect(db.serviceListing.update).not.toHaveBeenCalled();
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('returns 409 when another caller already moved the listing', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({ status: ServiceListingStatus.ACTIVE }),
+      );
+      db.serviceListing.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.pause('provider-1', 'listing-1')).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 
@@ -340,6 +402,60 @@ describe('ServiceListingsService', () => {
           where: { id: 'listing-1' },
           data: { price: '120.00' },
         }),
+      );
+    });
+
+    it('rejects clearing the coverage areas of an ACTIVE listing', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({ status: ServiceListingStatus.ACTIVE }),
+      );
+
+      await expect(
+        service.update('provider-1', 'listing-1', { coverageAreas: [] }),
+      ).rejects.toThrow(BadRequestException);
+      expect(db.serviceListing.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects clearing the coverage areas of a PAUSED listing', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({ status: ServiceListingStatus.PAUSED }),
+      );
+
+      await expect(
+        service.update('provider-1', 'listing-1', { coverageAreas: [] }),
+      ).rejects.toThrow(BadRequestException);
+      expect(db.serviceListing.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects switching a QUOTE listing to FIXED without a price', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({
+          status: ServiceListingStatus.ACTIVE,
+          pricingModel: ServicePricingModel.QUOTE,
+          price: null,
+        }),
+      );
+
+      await expect(
+        service.update('provider-1', 'listing-1', {
+          pricingModel: ServicePricingModel.FIXED,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(db.serviceListing.update).not.toHaveBeenCalled();
+    });
+
+    it('still lets a DRAFT be edited freely', async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({ category: null, coverageAreas: [] }),
+      );
+      db.serviceListing.update.mockResolvedValue(
+        storedListing({ title: 'New', category: null, coverageAreas: [] }),
+      );
+
+      await service.update('provider-1', 'listing-1', { title: 'New' });
+
+      expect(db.serviceListing.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { title: 'New' } }),
       );
     });
 
@@ -380,10 +496,24 @@ describe('ServiceListingsService', () => {
         storedListing({ providerId: 'provider-2' }),
       );
 
-      await expect(
-        service.archive('provider-1', 'listing-1'),
-      ).rejects.toThrow(ForbiddenException);
-      expect(db.serviceListing.update).not.toHaveBeenCalled();
+      await expect(service.archive('provider-1', 'listing-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("cannot pause another provider's listing", async () => {
+      db.serviceListing.findUnique.mockResolvedValue(
+        storedListing({
+          providerId: 'provider-2',
+          status: ServiceListingStatus.ACTIVE,
+        }),
+      );
+
+      await expect(service.pause('provider-1', 'listing-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(db.serviceListing.updateMany).not.toHaveBeenCalled();
     });
   });
 

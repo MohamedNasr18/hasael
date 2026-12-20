@@ -15,6 +15,7 @@ import {
 import { unresolvedPaymentWhere } from '../payments/payment-state.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { parseDurationMs } from '../../common/utils/duration.js';
+import { decimalString } from '../../common/utils/decimal.js';
 import { QueryInvestmentsDto } from './dto/query-investments.dto.js';
 import { ReserveInvestmentDto } from './dto/reserve-investment.dto.js';
 
@@ -61,10 +62,6 @@ interface InvestmentWithRelations {
     status: InvestmentStatus;
     currency: string;
   };
-}
-
-function decimalString(value: Prisma.Decimal): string {
-  return new Prisma.Decimal(value).toFixed(2);
 }
 
 function toInvestmentResponse(investment: InvestmentWithRelations) {
@@ -281,7 +278,6 @@ export class InvestmentsService {
     return result;
   }
 
-  /** Cancels the investor's own reservation while it is still unpaid. */
   async cancel(investorId: string, id: string) {
     const result = await this.prisma.$transaction(
       async (tx) => {
@@ -355,13 +351,6 @@ export class InvestmentsService {
     return result;
   }
 
-  /**
-   * Internal payment step, reserved for the future payment webhook. Never
-   * exposed on a route.
-   *
-   * Confirms a pending reservation, is idempotent, and refuses reservations
-   * that already expired or were cancelled.
-   */
   async markPaid(investmentId: string) {
     const investment = await this.prisma.investment.findUnique({
       where: { id: investmentId },
@@ -436,7 +425,6 @@ export class InvestmentsService {
     return toInvestmentResponse(investment);
   }
 
-  /** Investors of one opportunity, for the farm owner who owns it. */
   async listForOpportunity(
     ownerId: string,
     opportunityId: string,
@@ -448,7 +436,6 @@ export class InvestmentsService {
     });
 
     if (!opportunity || opportunity.farm.ownerId !== ownerId) {
-      // Hide the round instead of revealing that it exists.
       throw new NotFoundException('Investment opportunity not found');
     }
 
@@ -658,10 +645,6 @@ export class InvestmentsService {
     };
   }
 
-  /**
-   * Gives back committed units and re-opens a FULLY_SUBSCRIBED round when it is
-   * still before its deadline and no other round on the farm is open.
-   */
   private async releaseUnits(
     tx: Prisma.TransactionClient,
     opportunityId: string,

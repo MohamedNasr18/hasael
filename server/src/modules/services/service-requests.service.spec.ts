@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -172,7 +173,40 @@ describe('ServiceRequestsService', () => {
 
       await expect(
         service.create('owner-1', 'listing-1', { farmId: 'farm-1' }),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow('This service listing is not accepting requests');
+      expect(db.serviceRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing pricing model separately from an inactive listing', async () => {
+      db.serviceListing.findUnique.mockResolvedValue({
+        id: 'listing-1',
+        providerId: 'provider-1',
+        status: ServiceListingStatus.ACTIVE,
+        pricingModel: null,
+        price: null,
+      });
+
+      await expect(
+        service.create('owner-1', 'listing-1', { farmId: 'farm-1' }),
+      ).rejects.toThrow('This service listing has no pricing model');
+      expect(db.serviceRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an estimate that rounds to zero', async () => {
+      db.serviceListing.findUnique.mockResolvedValue({
+        id: 'listing-1',
+        providerId: 'provider-1',
+        status: ServiceListingStatus.ACTIVE,
+        pricingModel: ServicePricingModel.PER_HECTARE,
+        price: decimal('0.01'),
+      });
+
+      await expect(
+        service.create('owner-1', 'listing-1', {
+          farmId: 'farm-1',
+          quantity: '0.01',
+        }),
+      ).rejects.toThrow(BadRequestException);
       expect(db.serviceRequest.create).not.toHaveBeenCalled();
     });
 
@@ -384,8 +418,6 @@ describe('ServiceRequestsService', () => {
       expect(created.priceSnapshot).toBe('100.00');
       expect(created.estimatedTotal).toBe('200.00');
 
-      // The provider later raises the listing price; the stored request keeps
-      // the price it snapshotted at request time.
       db.serviceListing.findUnique.mockResolvedValue({
         id: 'listing-1',
         providerId: 'provider-1',
@@ -483,7 +515,7 @@ describe('ServiceRequestsService', () => {
       );
     });
 
-    it("scopes the provider list to requests for their listings", async () => {
+    it('scopes the provider list to requests for their listings', async () => {
       db.serviceRequest.findMany.mockResolvedValue([]);
       db.serviceRequest.count.mockResolvedValue(0);
 

@@ -13,6 +13,7 @@ import {
   ServicePricingModel,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { decimalString } from '../../common/utils/decimal.js';
 import { ServiceProviderProfileService } from '../users/profiles/service-provider-profile.service.js';
 import { UserRolesService } from '../users/services/user-roles.service.js';
 import { CreateServiceListingDto } from './dto/create-service-listing.dto.js';
@@ -50,6 +51,11 @@ const EDITABLE_STATUSES: ServiceListingStatus[] = [
   ServiceListingStatus.PAUSED,
 ];
 
+const PUBLISHED_STATUSES: ServiceListingStatus[] = [
+  ServiceListingStatus.ACTIVE,
+  ServiceListingStatus.PAUSED,
+];
+
 const LISTING_INCLUDE = {
   provider: { select: { id: true, fullName: true } },
 } as const;
@@ -82,12 +88,6 @@ interface ServiceListingWithProvider {
   createdAt: Date;
   updatedAt: Date;
   provider: { id: string; fullName: string };
-}
-
-function decimalString(value: Prisma.Decimal | null): string | null {
-  return value === null || value === undefined
-    ? null
-    : new Prisma.Decimal(value).toFixed(2);
 }
 
 function toListingResponse(listing: ServiceListingWithProvider) {
@@ -134,7 +134,10 @@ export class ServiceListingsService {
   }
 
   async findMine(userId: string, query: QueryServiceListingsDto) {
-    return this.findPage({ providerId: userId, ...this.filterWhere(query) }, query);
+    return this.findPage(
+      { providerId: userId, ...this.filterWhere(query) },
+      query,
+    );
   }
 
   async findPublic(query: QueryServiceListingsDto) {
@@ -146,7 +149,10 @@ export class ServiceListingsService {
 
   async findPending(query: QueryServiceListingsDto) {
     return this.findPage(
-      { status: ServiceListingStatus.PENDING_REVIEW, ...this.filterWhere(query) },
+      {
+        status: ServiceListingStatus.PENDING_REVIEW,
+        ...this.filterWhere(query),
+      },
       query,
     );
   }
@@ -172,9 +178,20 @@ export class ServiceListingsService {
       );
     }
 
+    const data = this.buildData(dto);
+
+    if (PUBLISHED_STATUSES.includes(listing.status)) {
+      this.assertReadyForReview({
+        category: data.category ?? listing.category,
+        pricingModel: data.pricingModel ?? listing.pricingModel,
+        price: data.price !== undefined ? data.price : listing.price,
+        coverageAreas: data.coverageAreas ?? listing.coverageAreas,
+      });
+    }
+
     const updated = await this.prisma.serviceListing.update({
       where: { id },
-      data: this.buildData(dto),
+      data,
       include: LISTING_INCLUDE,
     });
 
@@ -198,13 +215,12 @@ export class ServiceListingsService {
 
     this.assertReadyForReview(listing);
 
-    const updated = await this.prisma.serviceListing.update({
-      where: { id },
-      data: { status: ServiceListingStatus.PENDING_REVIEW },
-      include: LISTING_INCLUDE,
-    });
-
-    return toListingResponse(updated);
+    return this.transition(
+      listing,
+      ServiceListingStatus.PENDING_REVIEW,
+      { rejectionReason: null },
+      'This listing is no longer a draft',
+    );
   }
 
   async approve(adminId: string, id: string) {
@@ -213,19 +229,17 @@ export class ServiceListingsService {
     this.assertTransition(listing.status, ServiceListingStatus.ACTIVE);
     this.assertReadyForReview(listing);
 
-    const updated = await this.prisma.serviceListing.update({
-      where: { id },
-      data: {
-        status: ServiceListingStatus.ACTIVE,
+    return this.transition(
+      listing,
+      ServiceListingStatus.ACTIVE,
+      {
         reviewedById: adminId,
         reviewedAt: new Date(),
         rejectionReason: null,
         publishedAt: new Date(),
       },
-      include: LISTING_INCLUDE,
-    });
-
-    return toListingResponse(updated);
+      'Only a listing pending review can be approved',
+    );
   }
 
   async reject(adminId: string, id: string, dto: RejectServiceListingDto) {
@@ -233,49 +247,77 @@ export class ServiceListingsService {
 
     this.assertTransition(listing.status, ServiceListingStatus.DRAFT);
 
-    const updated = await this.prisma.serviceListing.update({
-      where: { id },
-      data: {
-        status: ServiceListingStatus.DRAFT,
+    return this.transition(
+      listing,
+      ServiceListingStatus.DRAFT,
+      {
         reviewedById: adminId,
         reviewedAt: new Date(),
         rejectionReason: dto.rejectionReason,
         publishedAt: null,
       },
-      include: LISTING_INCLUDE,
-    });
-
-    return toListingResponse(updated);
+      'Only a listing pending review can be rejected',
+    );
   }
 
   async pause(userId: string, id: string) {
-    return this.transitionOwn(userId, id, ServiceListingStatus.PAUSED);
+    return this.transitionOwn(
+      userId,
+      id,
+      ServiceListingStatus.PAUSED,
+      'Only an ACTIVE listing can be paused',
+    );
   }
 
   async activate(userId: string, id: string) {
-    return this.transitionOwn(userId, id, ServiceListingStatus.ACTIVE);
+    return this.transitionOwn(
+      userId,
+      id,
+      ServiceListingStatus.ACTIVE,
+      'Only a PAUSED listing can be activated',
+    );
   }
 
   async archive(userId: string, id: string) {
-    return this.transitionOwn(userId, id, ServiceListingStatus.ARCHIVED);
+    return this.transitionOwn(
+      userId,
+      id,
+      ServiceListingStatus.ARCHIVED,
+      'This listing can no longer be archived',
+    );
   }
 
   private async transitionOwn(
     userId: string,
     id: string,
     to: ServiceListingStatus,
+    conflictMessage: string,
   ) {
     const listing = await this.getManagedListing(userId, id);
 
     this.assertTransition(listing.status, to);
 
-    const updated = await this.prisma.serviceListing.update({
-      where: { id },
-      data: { status: to },
-      include: LISTING_INCLUDE,
+    return this.transition(listing, to, {}, conflictMessage);
+  }
+
+  private async transition(
+    listing: ServiceListingWithProvider,
+    to: ServiceListingStatus,
+    data: Prisma.ServiceListingUncheckedUpdateInput,
+    conflictMessage: string,
+  ) {
+    const from = listing.status;
+
+    const claimed = await this.prisma.serviceListing.updateMany({
+      where: { id: listing.id, status: from },
+      data: { ...data, status: to },
     });
 
-    return toListingResponse(updated);
+    if (claimed.count === 0) {
+      throw new ConflictException(conflictMessage);
+    }
+
+    return toListingResponse(await this.getListingOrThrow(listing.id));
   }
 
   private filterWhere(
@@ -323,7 +365,7 @@ export class ServiceListingsService {
     if (listing.providerId === userId) return;
 
     const isAdmin = await this.userRoles.hasRole(userId, Role.ADMIN);
-    // Hide non-public listings instead of revealing that they exist.
+
     if (!isAdmin) {
       throw new NotFoundException('Service listing not found');
     }
@@ -354,21 +396,29 @@ export class ServiceListingsService {
     return listing;
   }
 
-  private assertTransition(from: ServiceListingStatus, to: ServiceListingStatus) {
+  private assertTransition(
+    from: ServiceListingStatus,
+    to: ServiceListingStatus,
+  ) {
     if (!ALLOWED_TRANSITIONS[from]?.includes(to)) {
       throw new ConflictException(`Cannot change status from ${from} to ${to}`);
     }
   }
 
-  /// Full validation, run when a draft is submitted for review (and again on
-  /// approval as a safety net).
-  private assertReadyForReview(listing: ServiceListingWithProvider) {
+  private assertReadyForReview(listing: {
+    category: ServiceListingCategory | null;
+    pricingModel: ServicePricingModel | null;
+    price: Prisma.Decimal | string | null;
+    coverageAreas: string[];
+  }) {
     const missing: string[] = [];
 
-    if (!listing.title) missing.push('title');
     if (!listing.category) missing.push('category');
     if (!listing.pricingModel) missing.push('pricingModel');
-    if (listing.pricingModel !== ServicePricingModel.QUOTE && listing.price === null) {
+    if (
+      listing.pricingModel !== ServicePricingModel.QUOTE &&
+      listing.price === null
+    ) {
       missing.push('price');
     }
     if (listing.coverageAreas.length === 0) missing.push('coverageAreas');

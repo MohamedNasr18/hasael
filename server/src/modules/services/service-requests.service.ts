@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -13,6 +14,7 @@ import {
   ServiceRequestStatus,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { decimalString } from '../../common/utils/decimal.js';
 import { UserRolesService } from '../users/services/user-roles.service.js';
 import { CreateServiceRequestDto } from './dto/create-service-request.dto.js';
 import { QueryServiceRequestsDto } from './dto/query-service-requests.dto.js';
@@ -43,7 +45,6 @@ const ACTIVE_REQUEST_STATUSES: ServiceRequestStatus[] = [
   ServiceRequestStatus.IN_PROGRESS,
 ];
 
-/// Contact details are only shared once a request has been accepted.
 const CONTACT_STATUSES: ServiceRequestStatus[] = [
   ServiceRequestStatus.ACCEPTED,
   ServiceRequestStatus.IN_PROGRESS,
@@ -110,12 +111,6 @@ interface ServiceRequestWithRelations {
     phone: string | null;
     email: string;
   };
-}
-
-function decimalString(value: Prisma.Decimal | null): string | null {
-  return value === null || value === undefined
-    ? null
-    : new Prisma.Decimal(value).toFixed(2);
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -227,11 +222,8 @@ export class ServiceRequestsService {
       );
     }
 
-    // An ACTIVE listing always has a pricing model (submit enforces it).
     if (listing.pricingModel === null) {
-      throw new ConflictException(
-        'This service listing is not accepting requests',
-      );
+      throw new ConflictException('This service listing has no pricing model');
     }
 
     const pricingModelSnapshot = listing.pricingModel;
@@ -245,6 +237,10 @@ export class ServiceRequestsService {
       quantity === null
         ? null
         : new Prisma.Decimal(priceSnapshot).mul(quantity);
+
+    if (estimatedTotal !== null && estimatedTotal.toFixed(2) === '0.00') {
+      throw new BadRequestException('The estimated total is too small');
+    }
 
     const existing = await this.prisma.serviceRequest.findFirst({
       where: {
@@ -380,8 +376,6 @@ export class ServiceRequestsService {
 
     this.assertTransition(from, to);
 
-    // Atomic conditional update: only the caller that sees `from` still in
-    // place wins, so double clicks and concurrent calls cannot skip a state.
     const claimed = await this.prisma.serviceRequest.updateMany({
       where: { id: request.id, status: from },
       data: { ...data, status: to },
@@ -438,7 +432,7 @@ export class ServiceRequestsService {
     if (request.providerId === userId) return;
 
     const isAdmin = await this.userRoles.hasRole(userId, Role.ADMIN);
-    // Hide a request from everyone else instead of revealing that it exists.
+
     if (!isAdmin) {
       throw new NotFoundException('Service request not found');
     }
@@ -467,7 +461,10 @@ export class ServiceRequestsService {
     return request;
   }
 
-  private assertTransition(from: ServiceRequestStatus, to: ServiceRequestStatus) {
+  private assertTransition(
+    from: ServiceRequestStatus,
+    to: ServiceRequestStatus,
+  ) {
     if (!ALLOWED_TRANSITIONS[from]?.includes(to)) {
       throw new ConflictException(`Cannot change status from ${from} to ${to}`);
     }
