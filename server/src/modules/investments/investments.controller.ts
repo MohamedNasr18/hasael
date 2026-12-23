@@ -70,6 +70,16 @@ export class InvestmentsController {
     return this.dashboard.getOverview(userId);
   }
 
+  @Get('me/opportunities/:opportunityId/allowance')
+  @Roles(Role.INVESTOR)
+  @Header('Cache-Control', 'private, no-store')
+  getReservationAllowance(
+    @CurrentUser('userId') userId: string,
+    @Param('opportunityId', new ParseUUIDPipe()) opportunityId: string,
+  ) {
+    return this.investments.getReservationAllowance(userId, opportunityId);
+  }
+
   @Get('me/portfolio')
   @UseGuards(ActiveRoleGuard)
   @Roles(Role.INVESTOR)

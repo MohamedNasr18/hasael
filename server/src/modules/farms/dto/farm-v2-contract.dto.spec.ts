@@ -158,6 +158,30 @@ describe('Farm V2 request contract (global ValidationPipe)', () => {
     expect([dto.status, dto.crops]).toEqual(['Fallow', 'Wheat']);
   });
 
+  it('accepts the publish flag and rejects non-booleans', async () => {
+    const draft = (await run(CreateFarmDto, {
+      ...createFarmFormPayload,
+      published: false,
+    })) as CreateFarmDto;
+    expect(draft.published).toBe(false);
+    const submitted = (await run(CreateFarmDto, {
+      ...createFarmFormPayload,
+      published: true,
+    })) as CreateFarmDto;
+    expect(submitted.published).toBe(true);
+    expect(
+      await messages(CreateFarmDto, {
+        ...createFarmFormPayload,
+        published: 'yes',
+      }),
+    ).not.toEqual([]);
+
+    const patch = (await run(UpdateFarmDto, {
+      published: true,
+    })) as UpdateFarmDto;
+    expect(patch.published).toBe(true);
+  });
+
   describe('PATCH clearing semantics', () => {
     it('accepts null to clear optional information', async () => {
       const dto = (await run(UpdateFarmDto, {
@@ -188,6 +212,7 @@ describe('Farm V2 request contract (global ValidationPipe)', () => {
       'sizeInHectares',
       'country',
       'currency',
+      'published',
     ])('rejects null for required or derived field %s', async (field) => {
       expect(await messages(UpdateFarmDto, { [field]: null })).not.toEqual([]);
     });

@@ -84,6 +84,7 @@ function toFarmResponse(farm: FarmWithOwner, viewerId?: string) {
       longitude: farm.longitude ?? null,
       status: farm.status ?? null,
       crops: farm.crops ?? null,
+      published: farm.published,
       currency: farm.currency ?? null,
       estimatedValue: farm.estimatedValue?.toString() ?? null,
       landPrice: farm.landPrice?.toString() ?? null,
@@ -138,6 +139,7 @@ export class FarmsService {
         data: {
           ...farmFields(dto),
           currency: deriveCurrency({}, farmFields(dto)) ?? undefined,
+          published: dto.published === true,
           investmentOpportunities,
           ownerId: userId,
           name: dto.name,
@@ -173,6 +175,10 @@ export class FarmsService {
     }
     if (ownerId) {
       where.ownerId = ownerId;
+    }
+    // Drafts are private: they only show up when the owner lists their own farms.
+    if (ownerId === undefined || ownerId !== viewerId) {
+      where.published = true;
     }
     if (search) {
       where.OR = [
@@ -211,6 +217,11 @@ export class FarmsService {
       throw new NotFoundException('Farm not found');
     }
 
+    // A draft stays private: anyone but the owner sees it as missing.
+    if (!farm.published && farm.ownerId !== viewerId) {
+      throw new NotFoundException('Farm not found');
+    }
+
     return toFarmResponse(farm, viewerId);
   }
 
@@ -240,6 +251,7 @@ export class FarmsService {
     }
     if (dto.farmType !== undefined) data.farmType = dto.farmType;
     if (dto.images !== undefined) data.images = dto.images;
+    if (dto.published !== undefined) data.published = dto.published;
 
     if (Object.keys(data).length === 0) {
       throw new BadRequestException('No valid fields provided to update');

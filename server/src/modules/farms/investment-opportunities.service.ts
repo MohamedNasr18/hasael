@@ -534,10 +534,6 @@ export class InvestmentOpportunitiesService {
     }
   }
 
-  /**
-   * Full validation, run only when a draft is submitted for review (and again
-   * on approval as a safety net).
-   */
   private assertReadyForReview(opportunity: OpportunityWithFarm) {
     const missing: string[] = [];
 
@@ -659,10 +655,6 @@ export class InvestmentOpportunitiesService {
   }
 }
 
-/**
- * Mirrors the database CHECK constraint so an impossible unit split is a
- * 400 instead of a raw constraint error.
- */
 function assertUnitRange(totalUnits: number, minUnitsPerInvestor: number) {
   if (minUnitsPerInvestor > totalUnits) {
     throw new BadRequestException(
@@ -671,11 +663,6 @@ function assertUnitRange(totalUnits: number, minUnitsPerInvestor: number) {
   }
 }
 
-/**
- * Persisted fields of a new DRAFT round. Shared by the opportunity endpoint and
- * the nested write in Create Farm, so both apply identical defaults and checks.
- * The status is always DRAFT; clients cannot choose it.
- */
 export function draftFields(dto: CreateInvestmentOpportunityDto) {
   const minUnitsPerInvestor = dto.minUnitsPerInvestor ?? 1;
   assertUnitRange(dto.totalUnits, minUnitsPerInvestor);

@@ -32,6 +32,14 @@ export class CreateFarmDto extends IntersectionType(
   @IsBoolean()
   investmentAvailable?: boolean;
 
+  /**
+   * Visibility: `true` publishes the farm for everyone immediately, omitted or
+   * `false` keeps it as a private draft the owner can submit later.
+   */
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  published?: boolean;
+
   @ValidateIf(
     (dto: CreateFarmDto, value) =>
       dto.investmentAvailable === true || value !== undefined,

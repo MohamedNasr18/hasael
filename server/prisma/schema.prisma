@@ -335,6 +335,9 @@ model Farm {
   status               String?
   crops                String?
 
+  // Visibility: drafts stay private to the owner until submitted.
+  published Boolean @default(false)
+
   // Images
   photos FarmImage[]
   images String[]    @default([])

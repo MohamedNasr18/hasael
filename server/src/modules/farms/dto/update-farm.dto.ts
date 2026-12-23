@@ -3,6 +3,7 @@ import { IntersectionType } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsNumber,
   IsPositive,
@@ -75,6 +76,11 @@ export class UpdateFarmDto extends IntersectionType(
   @ValidateIf((_obj, value) => value !== undefined)
   @IsEnum(FarmType)
   farmType?: FarmType;
+
+  /** Visibility: submit a draft by sending `true`. */
+  @ValidateIf((_obj, value) => value !== undefined)
+  @IsBoolean()
+  published?: boolean;
 
   @ValidateIf((_obj, value) => value !== undefined)
   @Transform(trimArray)

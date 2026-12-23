@@ -26,6 +26,7 @@ const storedFarm = (overrides: Record<string, unknown> = {}) => ({
   sizeInHectares: { valueOf: () => '12.5' },
   farmType: FarmType.CROPS,
   images: [],
+  published: false,
   deletedAt: null,
   createdAt: new Date('2026-01-01'),
   updatedAt: new Date('2026-01-01'),
@@ -112,6 +113,23 @@ describe('FarmsService', () => {
         }),
       ).rejects.toThrow(ConflictException);
     });
+
+    it('keeps a farm private by default and publishes it on request', async () => {
+      prisma.farm.create.mockResolvedValue(storedFarm());
+
+      await service.create('owner-1', {
+        name: 'Green Farm',
+        farmType: FarmType.CROPS,
+      });
+      expect(prisma.farm.create.mock.calls[0][0].data.published).toBe(false);
+
+      await service.create('owner-1', {
+        name: 'Green Farm',
+        farmType: FarmType.CROPS,
+        published: true,
+      });
+      expect(prisma.farm.create.mock.calls[1][0].data.published).toBe(true);
+    });
   });
 
   describe('findAll', () => {
@@ -130,7 +148,7 @@ describe('FarmsService', () => {
         limit: 10,
       });
       expect(prisma.farm.findMany).toHaveBeenCalledWith({
-        where: { deletedAt: null },
+        where: { deletedAt: null, published: true },
         include: expect.any(Object),
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: 10,
@@ -156,6 +174,7 @@ describe('FarmsService', () => {
             deletedAt: null,
             farmType: FarmType.MIXED,
             ownerId: 'owner-9',
+            published: true,
             OR: [
               { name: { contains: 'green', mode: 'insensitive' } },
               { city: { contains: 'green', mode: 'insensitive' } },
@@ -165,11 +184,24 @@ describe('FarmsService', () => {
         }),
       );
     });
+
+    it('includes drafts only when the owner lists their own farms', async () => {
+      prisma.farm.findMany.mockResolvedValue([storedFarm()]);
+      prisma.farm.count.mockResolvedValue(1);
+
+      await service.findAll({ page: 1, limit: 20, ownerId: 'owner-1' }, 'owner-1');
+
+      expect(prisma.farm.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { deletedAt: null, ownerId: 'owner-1' },
+        }),
+      );
+    });
   });
 
   describe('findOne', () => {
-    it('returns a live farm', async () => {
-      prisma.farm.findFirst.mockResolvedValue(storedFarm());
+    it('returns a live, published farm to any viewer', async () => {
+      prisma.farm.findFirst.mockResolvedValue(storedFarm({ published: true }));
 
       await expect(service.findOne('farm-1')).resolves.toMatchObject({
         id: 'farm-1',
@@ -185,6 +217,17 @@ describe('FarmsService', () => {
       prisma.farm.findFirst.mockResolvedValue(null);
 
       await expect(service.findOne('farm-1')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('hides a draft from everyone but its owner', async () => {
+      prisma.farm.findFirst.mockResolvedValue(storedFarm({ published: false }));
+
+      await expect(
+        service.findOne('farm-1', 'owner-1'),
+      ).resolves.toMatchObject({ id: 'farm-1', published: false });
+      await expect(service.findOne('farm-1', 'someone-else')).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -224,6 +267,21 @@ describe('FarmsService', () => {
       await expect(
         service.update('owner-1', 'farm-1', { name: 'Taken name' }),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('submits a draft by publishing it', async () => {
+      prisma.farm.findFirst.mockResolvedValue(storedFarm({ published: false }));
+      prisma.farm.update.mockResolvedValue(storedFarm({ published: true }));
+
+      await expect(
+        service.update('owner-1', 'farm-1', { published: true }),
+      ).resolves.toMatchObject({ published: true });
+
+      expect(prisma.farm.update).toHaveBeenCalledWith({
+        where: { id: 'farm-1', deletedAt: null },
+        data: { published: true },
+        include: expect.any(Object),
+      });
     });
 
     it('forbids a different farm owner and does not check admin unnecessarily', async () => {
@@ -348,6 +406,7 @@ describe('FarmsService', () => {
       ...v2,
       latitude: 29.3,
       longitude: 30.8,
+      published: true,
       photos: [],
       investmentOpportunities: [{ id: 'o-1', title: 'Round', status: 'DRAFT' }],
     });

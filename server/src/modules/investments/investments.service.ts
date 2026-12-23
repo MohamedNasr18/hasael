@@ -278,6 +278,43 @@ export class InvestmentsService {
     return result;
   }
 
+  async getReservationAllowance(investorId: string, opportunityId: string) {
+    const opportunity = await this.prisma.investmentOpportunity.findFirst({
+      where: { id: opportunityId, farm: { deletedAt: null } },
+      select: { minUnitsPerInvestor: true, maxUnitsPerInvestor: true },
+    });
+    if (!opportunity) throw new NotFoundException('Investment opportunity not found');
+
+    const now = await this.databaseNow(this.prisma);
+    const held = await this.prisma.investment.aggregate({
+      where: {
+        opportunityId,
+        investorId,
+        OR: [
+          { status: InvestmentState.CONFIRMED },
+          {
+            status: InvestmentState.PENDING_PAYMENT,
+            OR: [
+              { reservedUntil: { gt: now } },
+              { payments: { some: unresolvedPaymentWhere } },
+            ],
+          },
+        ],
+      },
+      _sum: { units: true },
+    });
+    const heldUnits = held._sum.units ?? 0;
+    return {
+      minUnitsPerInvestor: opportunity.minUnitsPerInvestor,
+      maxUnitsPerInvestor: opportunity.maxUnitsPerInvestor,
+      heldUnits,
+      remainingUnits:
+        opportunity.maxUnitsPerInvestor === null
+          ? null
+          : Math.max(0, opportunity.maxUnitsPerInvestor - heldUnits),
+    };
+  }
+
   async cancel(investorId: string, id: string) {
     const result = await this.prisma.$transaction(
       async (tx) => {
